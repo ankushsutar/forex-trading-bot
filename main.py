@@ -256,6 +256,7 @@ def main():
     parser.add_argument("--backtest", choices=list(SYMBOL_REGISTRY.keys()), help="Run event-driven backtester on specified pair")
     parser.add_argument("--days", type=int, default=14, help="Historical days for backtest (default: 14)")
     parser.add_argument("--test-telegram", action="store_true", help="Send a test trade alert to verify Telegram bot token and chat ID")
+    parser.add_argument("--sample-alert", action="store_true", help="Send a simulated live trade alert to Telegram to preview formatting")
     args = parser.parse_args()
 
     engine = BinanceQuantitativeEngine()
@@ -269,6 +270,45 @@ def main():
         else:
             print(f"\033[91m\033[1m✖ ERROR:\033[0m {msg}\n")
             sys.exit(1)
+
+    if args.sample_alert:
+        print("\n\033[1m\033[96mDispatching sample quantitative trade alert to Telegram...\033[0m")
+        from core.signal_engine import SignalEvent
+        from core.risk_manager import SizingResult
+        sig = SignalEvent(
+            symbol="BTCUSDT",
+            direction="BUY",
+            archetype="SQUEEZE_BREAKOUT",
+            entry_price=60250.0,
+            stop_loss=59400.0,
+            take_profit_1=62375.0,
+            take_profit_2=63650.0,
+            risk_reward_ratio=2.5,
+            confluences=[
+                "Bollinger Band squeeze release outside Keltner Channel",
+                "Positive momentum oscillator expansion",
+                "Macro H1 50 EMA > 200 EMA alignment"
+            ],
+            bar_time=datetime.now(timezone.utc),
+            metrics={"spread_bps": 1.2, "funding_rate": 0.0001}
+        )
+        sizing = SizingResult(
+            is_valid=True,
+            symbol="BTCUSDT",
+            direction="BUY",
+            entry_price=60250.0,
+            stop_loss=59400.0,
+            take_profit_1=62375.0,
+            take_profit_2=63650.0,
+            quantity=0.117,
+            dollar_risk=100.0,
+            notional_value=7049.25,
+            risk_reward_ratio=2.5,
+            reduce_only=False
+        )
+        engine.notifier.notify_binance(sig, sizing, equity=10000.0)
+        print("\033[92m\033[1m✔ Sample trade alert dispatched to Telegram!\033[0m\n")
+        sys.exit(0)
 
     if args.verify_metadata:
         success = engine.verify_metadata()
