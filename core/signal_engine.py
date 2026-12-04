@@ -103,6 +103,14 @@ class SignalEngine:
         squeeze_series = detect_squeeze(df_ltf, 20, 2.0, 20, 1.5)
         momentum_series = calculate_squeeze_momentum(df_ltf, 20, 20)
 
+        # RSI(14) for overbought/oversold exhaustion filtering
+        delta = df_ltf['close'].diff()
+        gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
+        loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+        rs = gain / loss.replace(0, np.nan)
+        rsi_series = 100 - (100 / (1 + rs))
+        curr_rsi = float(rsi_series.iloc[-1]) if not np.isnan(rsi_series.iloc[-1]) else 50.0
+
         latest_mom = float(momentum_series.iloc[-1])
         prev_mom = float(momentum_series.iloc[-2])
         upper_bb = float(bb_df['bb_upper'].iloc[-1])
@@ -125,8 +133,8 @@ class SignalEngine:
         avg_vol = float(vol_sma.iloc[-1]) if not np.isnan(vol_sma.iloc[-1]) else curr_vol
         vol_ratio = curr_vol / avg_vol if avg_vol > 0 else 1.0
 
-        # Multi-Hour Swing Liquidity Extremes (50-bar lookback ~ 4.2 hours on M5)
-        lookback = min(len(df_ltf) - 2, 50)
+        # Multi-Hour Swing Liquidity Extremes (60-bar lookback ~ 5 hours on M5)
+        lookback = min(len(df_ltf) - 2, 60)
         swing_high = float(df_ltf['high'].iloc[-lookback-1:-1].max())
         swing_low = float(df_ltf['low'].iloc[-lookback-1:-1].min())
 
@@ -136,23 +144,25 @@ class SignalEngine:
         lower_wick_ratio = lower_wick / candle_range
         upper_wick_ratio = upper_wick / candle_range
 
+        # Minimum institutional stop distance (>= 2.2 ATR and >= 0.40% of price) to prevent M5 noise stop-outs & fee bleed
+        min_stop_dist = max(2.2 * latest_atr, close * 0.0040)
+
         # ---------------------------------------------------------------------
         # STRATEGY 1: INSTITUTIONAL SESSION / SWING LIQUIDITY SWEEP (Reversal)
         # ---------------------------------------------------------------------
-        # Bullish Sweep of Lows: Pierced prior swing low, but closed back above with absorption wick
         swept_low = (low < swing_low) and (close > swing_low)
-        rejection_bull = (lower_wick_ratio >= 0.28) and (close >= open_p or close >= (low + 0.45 * candle_range))
+        rejection_bull = (lower_wick_ratio >= 0.35) and (close > open_p) and (curr_rsi <= 48.0)
 
         if "BUY" in verdict.allowed_directions and swept_low and rejection_bull:
-            sl = min(low - (0.35 * latest_atr), close - (atr_mult * latest_atr))
+            sl = min(low - (0.5 * latest_atr), close - min_stop_dist)
             risk_dist = abs(close - sl)
-            if risk_dist >= 0.8 * latest_atr:
+            if risk_dist >= min_stop_dist * 0.95:
                 tp1 = close + (2.5 * risk_dist)
-                tp2 = max(swing_high, close + (3.5 * risk_dist))
+                tp2 = max(swing_high, close + (4.0 * risk_dist))
                 confluences = [
-                    f"Liquidity swept below 50-bar low (${swing_low:,.2f})",
-                    f"Institutional absorption wick printed ({lower_wick_ratio:.1%})",
-                    f"Reclaim of key structure (Close ${close:,.2f} > Swing Low)",
+                    f"Liquidity swept below 60-bar low (${swing_low:,.2f})",
+                    f"Institutional absorption wick ({lower_wick_ratio:.1%}) + bullish reclaim",
+                    f"RSI exhaustion filter passed ({curr_rsi:.1f} <= 48)",
                     f"Spread healthy ({spread_bps:.1f} bps <= {cfg.max_spread_bps if cfg else 8.0} bps)"
                 ]
                 return SignalEvent(
@@ -169,26 +179,26 @@ class SignalEngine:
                     metrics={
                         "swept_level": swing_low,
                         "wick_ratio": lower_wick_ratio,
+                        "rsi": round(curr_rsi, 2),
                         "regime": verdict.regime.value,
                         "spread_bps": spread_bps,
                         "funding_rate": funding_rate
                     }
                 )
 
-        # Bearish Sweep of Highs: Pierced prior swing high, but closed back below with rejection wick
         swept_high = (high > swing_high) and (close < swing_high)
-        rejection_bear = (upper_wick_ratio >= 0.28) and (close <= open_p or close <= (high - 0.45 * candle_range))
+        rejection_bear = (upper_wick_ratio >= 0.35) and (close < open_p) and (curr_rsi >= 52.0)
 
         if "SELL" in verdict.allowed_directions and swept_high and rejection_bear:
-            sl = max(high + (0.35 * latest_atr), close + (atr_mult * latest_atr))
+            sl = max(high + (0.5 * latest_atr), close + min_stop_dist)
             risk_dist = abs(close - sl)
-            if risk_dist >= 0.8 * latest_atr:
+            if risk_dist >= min_stop_dist * 0.95:
                 tp1 = close - (2.5 * risk_dist)
-                tp2 = min(swing_low, close - (3.5 * risk_dist))
+                tp2 = min(swing_low, close - (4.0 * risk_dist))
                 confluences = [
-                    f"Liquidity swept above 50-bar high (${swing_high:,.2f})",
-                    f"Institutional exhaustion wick printed ({upper_wick_ratio:.1%})",
-                    f"Reclaim of key structure (Close ${close:,.2f} < Swing High)",
+                    f"Liquidity swept above 60-bar high (${swing_high:,.2f})",
+                    f"Institutional exhaustion wick ({upper_wick_ratio:.1%}) + bearish reclaim",
+                    f"RSI exhaustion filter passed ({curr_rsi:.1f} >= 52)",
                     f"Spread healthy ({spread_bps:.1f} bps)"
                 ]
                 return SignalEvent(
@@ -205,6 +215,7 @@ class SignalEngine:
                     metrics={
                         "swept_level": swing_high,
                         "wick_ratio": upper_wick_ratio,
+                        "rsi": round(curr_rsi, 2),
                         "regime": verdict.regime.value,
                         "spread_bps": spread_bps,
                         "funding_rate": funding_rate
@@ -215,23 +226,29 @@ class SignalEngine:
         # STRATEGY 2: INSTITUTIONAL TREND PULLBACK & VALUE RETEST (Continuation)
         # ---------------------------------------------------------------------
         if verdict.regime in (MarketRegime.TRENDING_BULL, MarketRegime.TRENDING_BEAR):
-            # Bullish Pullback to Value Zone (EMA21 / EMA50)
-            if "BUY" in verdict.allowed_directions:
-                is_bull_structure = (curr_ema21 >= curr_ema50 * 0.998) and (close > curr_ema50 * 0.995)
-                tested_value = low <= curr_ema21 * 1.002
-                buyer_defended = (lower_wick_ratio >= 0.22) and (close >= open_p) and (close >= curr_ema21 * 0.998)
-                mom_positive = (latest_mom > 0) or (latest_mom > prev_mom)
+            recent_low_3 = float(df_ltf['low'].iloc[-3:].min())
+            recent_high_3 = float(df_ltf['high'].iloc[-3:].max())
+            prev_high = float(prev_bar['high'])
+            prev_low = float(prev_bar['low'])
 
-                if is_bull_structure and tested_value and buyer_defended and mom_positive:
-                    sl = min(low, curr_ema50, close - (atr_mult * latest_atr))
+            # Bullish Pullback to Value Zone + Confirmed Break Above Prior Bar High
+            if "BUY" in verdict.allowed_directions:
+                is_bull_ribbon = (curr_ema9 > curr_ema21) and (curr_ema21 > curr_ema50)
+                tested_value = recent_low_3 <= curr_ema21 * 1.001
+                bull_reclaim = (close > open_p) and (close > prev_high) and (close > curr_ema21)
+                healthy_rsi = 45.0 <= curr_rsi <= 68.0
+                mom_rising = (latest_mom > 0) and (latest_mom > prev_mom)
+
+                if is_bull_ribbon and tested_value and bull_reclaim and healthy_rsi and mom_rising:
+                    sl = min(recent_low_3 - (0.5 * latest_atr), close - min_stop_dist)
                     risk_dist = abs(close - sl)
-                    if risk_dist >= 0.8 * latest_atr:
+                    if risk_dist >= min_stop_dist * 0.95:
                         tp1 = close + (2.5 * risk_dist)
                         tp2 = close + (4.0 * risk_dist)
                         confluences = [
-                            f"Trend Pullback test of dynamic EMA 21/50 value zone",
-                            f"Buyer absorption wick printed ({lower_wick_ratio:.1%})",
-                            f"Momentum aligned (Oscillator {latest_mom:+.2f})",
+                            "EMA 9 > 21 > 50 institutional bullish ribbon aligned",
+                            "Pullback into EMA 21 value zone + break above prior bar high",
+                            f"Momentum expanding ({latest_mom:+.2f}) | RSI healthy ({curr_rsi:.1f})",
                             f"Macro Trend: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})"
                         ]
                         return SignalEvent(
@@ -248,28 +265,30 @@ class SignalEngine:
                             metrics={
                                 "ema21": curr_ema21,
                                 "ema50": curr_ema50,
+                                "rsi": round(curr_rsi, 2),
                                 "momentum": latest_mom,
                                 "regime": verdict.regime.value
                             }
                         )
 
-            # Bearish Pullback to Value Zone (EMA21 / EMA50)
+            # Bearish Pullback to Value Zone + Confirmed Break Below Prior Bar Low
             if "SELL" in verdict.allowed_directions:
-                is_bear_structure = (curr_ema21 <= curr_ema50 * 1.002) and (close < curr_ema50 * 1.005)
-                tested_value = high >= curr_ema21 * 0.998
-                seller_defended = (upper_wick_ratio >= 0.22) and (close <= open_p) and (close <= curr_ema21 * 1.002)
-                mom_negative = (latest_mom < 0) or (latest_mom < prev_mom)
+                is_bear_ribbon = (curr_ema9 < curr_ema21) and (curr_ema21 < curr_ema50)
+                tested_value = recent_high_3 >= curr_ema21 * 0.999
+                bear_reclaim = (close < open_p) and (close < prev_low) and (close < curr_ema21)
+                healthy_rsi = 32.0 <= curr_rsi <= 55.0
+                mom_falling = (latest_mom < 0) and (latest_mom < prev_mom)
 
-                if is_bear_structure and tested_value and seller_defended and mom_negative:
-                    sl = max(high, curr_ema50, close + (atr_mult * latest_atr))
+                if is_bear_ribbon and tested_value and bear_reclaim and healthy_rsi and mom_falling:
+                    sl = max(recent_high_3 + (0.5 * latest_atr), close + min_stop_dist)
                     risk_dist = abs(close - sl)
-                    if risk_dist >= 0.8 * latest_atr:
+                    if risk_dist >= min_stop_dist * 0.95:
                         tp1 = close - (2.5 * risk_dist)
                         tp2 = close - (4.0 * risk_dist)
                         confluences = [
-                            f"Bearish Pullback test of dynamic EMA 21/50 resistance",
-                            f"Seller rejection wick printed ({upper_wick_ratio:.1%})",
-                            f"Negative momentum acceleration ({latest_mom:+.2f})",
+                            "EMA 9 < 21 < 50 institutional bearish ribbon aligned",
+                            "Pullback into EMA 21 resistance + break below prior bar low",
+                            f"Negative momentum expanding ({latest_mom:+.2f}) | RSI healthy ({curr_rsi:.1f})",
                             f"Macro Trend: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})"
                         ]
                         return SignalEvent(
@@ -286,6 +305,7 @@ class SignalEngine:
                             metrics={
                                 "ema21": curr_ema21,
                                 "ema50": curr_ema50,
+                                "rsi": round(curr_rsi, 2),
                                 "momentum": latest_mom,
                                 "regime": verdict.regime.value
                             }
@@ -297,14 +317,13 @@ class SignalEngine:
         prior_squeeze = bool(squeeze_series.iloc[-6:-1].any())
         currently_in_squeeze = bool(squeeze_series.iloc[-1])
         squeeze_fired = prior_squeeze and not currently_in_squeeze
-        volume_spike = vol_ratio >= 1.35
+        volume_spike = vol_ratio >= 1.50
 
-        # Bullish Squeeze Breakout: requires volume spike and controlled distance from band
-        if "BUY" in verdict.allowed_directions and (squeeze_fired or (not currently_in_squeeze and prior_squeeze)):
-            if (close >= upper_bb * 0.998) and (latest_mom > 0) and volume_spike:
-                sl = min(curr_ema21, close - (atr_mult * latest_atr))
+        if "BUY" in verdict.allowed_directions and squeeze_fired and (45.0 <= curr_rsi <= 70.0):
+            if (close > upper_bb) and (latest_mom > 0) and volume_spike:
+                sl = min(curr_ema21, close - min_stop_dist)
                 risk_dist = abs(close - sl)
-                if risk_dist >= 0.8 * latest_atr:
+                if risk_dist >= min_stop_dist * 0.95:
                     tp1 = close + (2.5 * risk_dist)
                     tp2 = close + (4.0 * risk_dist)
                     confluences = [
@@ -331,12 +350,11 @@ class SignalEngine:
                         }
                     )
 
-        # Bearish Squeeze Breakdown
-        if "SELL" in verdict.allowed_directions and (squeeze_fired or (not currently_in_squeeze and prior_squeeze)):
-            if (close <= lower_bb * 1.002) and (latest_mom < 0) and volume_spike:
-                sl = max(curr_ema21, close + (atr_mult * latest_atr))
+        if "SELL" in verdict.allowed_directions and squeeze_fired and (30.0 <= curr_rsi <= 55.0):
+            if (close < lower_bb) and (latest_mom < 0) and volume_spike:
+                sl = max(curr_ema21, close + min_stop_dist)
                 risk_dist = abs(close - sl)
-                if risk_dist >= 0.8 * latest_atr:
+                if risk_dist >= min_stop_dist * 0.95:
                     tp1 = close - (2.5 * risk_dist)
                     tp2 = close - (4.0 * risk_dist)
                     confluences = [

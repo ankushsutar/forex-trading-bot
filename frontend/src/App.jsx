@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import TopBar from './components/TopBar.jsx';
+import SessionStrip from './components/SessionStrip.jsx';
 import SummaryStrip from './components/SummaryStrip.jsx';
 import MarketGrid from './components/MarketGrid.jsx';
 import SignalsTable from './components/SignalsTable.jsx';
@@ -154,6 +155,7 @@ export default function App() {
       />
 
       <main className="container">
+        <SessionStrip />
         <SummaryStrip status={status} config={config} signalCount={signals.length} />
         <MarketGrid markets={markets} />
 
@@ -197,7 +199,7 @@ export default function App() {
             </div>
 
             {activeTab === 'signals' ? (
-              <SignalsTable signals={signals} symFilter={symFilter} dirFilter={dirFilter} />
+              <SignalsTable signals={signals} symFilter={symFilter} dirFilter={dirFilter} onCopyToast={showToast} />
             ) : (
               <BacktestPanel onRunBacktest={handleRunBacktest} />
             )}

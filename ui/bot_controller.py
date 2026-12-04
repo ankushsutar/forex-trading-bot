@@ -360,6 +360,15 @@ class BotController:
             funding_rate=funding_rate,
         )
 
+        # Compute RSI(14) and EMA21 distance for trader pre-trade context
+        delta = df_closed["close"].diff()
+        gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+        loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
+        rs = gain / loss.replace(0, float("nan"))
+        rsi_val = 100.0 - (100.0 / (1.0 + float(rs.iloc[-1]))) if float(loss.iloc[-1]) != 0 else 50.0
+        ema21_val = float(verdict.metrics.get("ema21", last_close))
+        ema21_dist_pct = ((last_close - ema21_val) / ema21_val * 100.0) if ema21_val > 0 else 0.0
+
         broker = SYMBOL_BROKER_MAP.get(symbol, {})
         snapshot = {
             "symbol": symbol,
@@ -368,6 +377,9 @@ class BotController:
             "price": round(last_close, 2),
             "spread_bps": round(spread_bps, 2),
             "funding_bps": round(funding_rate * 10000.0, 2),
+            "rsi": round(rsi_val, 1),
+            "ema21": round(ema21_val, 2),
+            "ema21_dist_pct": round(ema21_dist_pct, 2),
             "regime": verdict.regime.value,
             "is_tradeable": verdict.is_tradeable,
             "adx": verdict.metrics.get("adx", 0.0),

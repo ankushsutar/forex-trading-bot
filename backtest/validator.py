@@ -202,17 +202,18 @@ class EventDrivenBacktester:
                 pos["exit_reason"] = "Stop Loss"
                 return
 
-            # Check Take Profit 1 (50% scale-out, move SL to breakeven)
+            # Check Take Profit 1 (75% scale-out, move SL to Entry + 0.25R fee-covered lock)
             if not pos["tp1_hit"] and high >= pos["tp1"]:
                 exit_price = pos["tp1"]
-                closed_qty = pos["total_quantity"] * 0.5
+                closed_qty = pos["total_quantity"] * 0.75
                 gain_pnl = (exit_price - pos["entry_price"]) * closed_qty
                 exit_fee = exit_price * closed_qty * self.maker_fee
                 pos["fees_paid"] += exit_fee
                 pos["realized_pnl"] += gain_pnl
                 pos["remaining_quantity"] -= closed_qty
                 pos["tp1_hit"] = True
-                pos["stop_loss"] = pos["entry_price"]  # Move SL to Breakeven
+                risk_d = abs(pos["entry_price"] - pos["stop_loss"])
+                pos["stop_loss"] = pos["entry_price"] + (0.25 * risk_d)  # Fee-covered profit lock
 
             # Check Take Profit 2 (close remaining runner)
             if pos["tp1_hit"] and high >= pos["tp2"]:
@@ -243,14 +244,15 @@ class EventDrivenBacktester:
 
             if not pos["tp1_hit"] and low <= pos["tp1"]:
                 exit_price = pos["tp1"]
-                closed_qty = pos["total_quantity"] * 0.5
+                closed_qty = pos["total_quantity"] * 0.75
                 gain_pnl = (pos["entry_price"] - exit_price) * closed_qty
                 exit_fee = exit_price * closed_qty * self.maker_fee
                 pos["fees_paid"] += exit_fee
                 pos["realized_pnl"] += gain_pnl
                 pos["remaining_quantity"] -= closed_qty
                 pos["tp1_hit"] = True
-                pos["stop_loss"] = pos["entry_price"]  # Move to Breakeven
+                risk_d = abs(pos["entry_price"] - pos["stop_loss"])
+                pos["stop_loss"] = pos["entry_price"] - (0.25 * risk_d)  # Fee-covered profit lock
 
             if pos["tp1_hit"] and low <= pos["tp2"]:
                 exit_price = pos["tp2"]

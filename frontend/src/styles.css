@@ -211,3 +211,40 @@ tr:hover td { background: rgba(255, 255, 255, 0.02); }
   background: var(--surface-2); border: 1px solid var(--accent); color: var(--text);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
+
+/* Session Clock Strip */
+.session-strip {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 10px 16px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+}
+.session-clock { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.muted-lbl { font-size: 11px; color: var(--muted); display: block; font-family: var(--sans); }
+.session-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.session-item {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 5px; font-size: 12px;
+  background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+}
+.session-item.active { border-color: rgba(25, 169, 116, 0.45); color: var(--text); background: var(--green-soft); }
+.session-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.session-item.active .session-dot { background: var(--green); }
+.session-win { font-size: 10px; color: var(--muted); }
+
+/* RSI Bar */
+.rsi-row { display: flex; align-items: center; gap: 10px; }
+.rsi-track { flex: 1; height: 5px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); overflow: hidden; }
+.rsi-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+
+/* Signal Inspector */
+.signal-inspector {
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.inspector-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+.inspector-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px;
+  font-size: 12px;
+}
