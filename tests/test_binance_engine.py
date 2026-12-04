@@ -324,6 +324,12 @@ class TestTelegramNotifier:
         assert "1:2.50" in html
         assert "Bollinger Band expansion" in html
 
+        # Ensure < and > inside confluences are HTML-escaped so Telegram parse_mode=HTML never rejects them
+        sig.confluences = ["EMA 9 < 21 < 50 bearish ribbon", "Spread <= 8.0 bps"]
+        escaped_html = notifier._format_binance_telegram_html(sig, sizing, equity=10000.0)
+        assert "EMA 9 &lt; 21 &lt; 50" in escaped_html
+        assert "&lt;= 8.0 bps" in escaped_html
+
     def test_signal_deduplication(self):
         from notifier import TradeNotifier
         notifier = TradeNotifier()

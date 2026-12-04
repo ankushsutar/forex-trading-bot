@@ -163,6 +163,8 @@ class EventDrivenBacktester:
                             "funding_paid": 0.0,
                             "realized_pnl": 0.0,
                             "tp1_hit": False,
+                            "be_locked": False,
+                            "initial_risk_dist": abs(exec_entry - sizing.stop_loss),
                             "is_closed": False,
                             "exit_reason": "",
                             "exit_price": 0.0,
@@ -212,7 +214,7 @@ class EventDrivenBacktester:
                 pos["realized_pnl"] += gain_pnl
                 pos["remaining_quantity"] -= closed_qty
                 pos["tp1_hit"] = True
-                risk_d = abs(pos["entry_price"] - pos["stop_loss"])
+                risk_d = pos["initial_risk_dist"]
                 pos["stop_loss"] = pos["entry_price"] + (0.25 * risk_d)  # Fee-covered profit lock
 
             # Check Take Profit 2 (close remaining runner)
@@ -251,7 +253,7 @@ class EventDrivenBacktester:
                 pos["realized_pnl"] += gain_pnl
                 pos["remaining_quantity"] -= closed_qty
                 pos["tp1_hit"] = True
-                risk_d = abs(pos["entry_price"] - pos["stop_loss"])
+                risk_d = pos["initial_risk_dist"]
                 pos["stop_loss"] = pos["entry_price"] - (0.25 * risk_d)  # Fee-covered profit lock
 
             if pos["tp1_hit"] and low <= pos["tp2"]:

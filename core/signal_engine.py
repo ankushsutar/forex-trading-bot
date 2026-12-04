@@ -9,7 +9,7 @@ Ensures full alignment with RegimeFilter verdicts and multi-timeframe structure.
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any
 import pandas as pd
 import numpy as np
@@ -48,8 +48,25 @@ class SignalEngine:
     Evaluates closed bars and regime verdicts to generate validated trading signals.
     """
 
-    def __init__(self, regime_filter: Optional[RegimeFilter] = None):
+    def __init__(self, regime_filter: Optional[RegimeFilter] = None, cooldown_minutes: int = 30):
         self.regime_filter = regime_filter or RegimeFilter()
+        self.cooldown_minutes = cooldown_minutes
+        self._last_signal_bar: Dict[str, datetime] = {}
+
+    def _is_in_session(self, symbol: str, bar_time: Any) -> bool:
+        """Enforces institutional liquidity windows for Gold while keeping Crypto & Index Futures active."""
+        if not hasattr(bar_time, "hour"):
+            return True
+        mins = bar_time.hour * 60 + bar_time.minute
+        if symbol == "PAXGUSDT":
+            # Gold: London + NY Overlap (07:00 - 18:00 UTC)
+            return (7 * 60) <= mins <= (18 * 60)
+        return True
+
+    def _emit_signal(self, sig: SignalEvent) -> SignalEvent:
+        """Records signal timestamp for post-signal cooldown before returning."""
+        self._last_signal_bar[sig.symbol] = sig.bar_time
+        return sig
 
     def evaluate(
         self,
@@ -65,6 +82,19 @@ class SignalEngine:
         df_ltf must contain completed closed candles (latest row is last closed bar).
         """
         if len(df_ltf) < 50:
+            return None
+
+        bar_time = df_ltf.index[-1]
+
+        # Post-signal cooldown guard to prevent clustered re-entries into failing levels
+        last_sig_time = self._last_signal_bar.get(symbol)
+        if last_sig_time is not None and hasattr(bar_time, "timestamp") and hasattr(last_sig_time, "timestamp"):
+            elapsed_sec = bar_time.timestamp() - last_sig_time.timestamp()
+            if 0 < elapsed_sec < (self.cooldown_minutes * 60):
+                return None
+
+        # Asset-specific institutional session filter
+        if not self._is_in_session(symbol, bar_time):
             return None
 
         # 1. Evaluate Quantitative Market Regime
@@ -165,7 +195,7 @@ class SignalEngine:
                     f"RSI exhaustion filter passed ({curr_rsi:.1f} <= 48)",
                     f"Spread healthy ({spread_bps:.1f} bps <= {cfg.max_spread_bps if cfg else 8.0} bps)"
                 ]
-                return SignalEvent(
+                return self._emit_signal(SignalEvent(
                     symbol=symbol,
                     direction="BUY",
                     archetype="LIQUIDITY_SWEEP",
@@ -184,7 +214,7 @@ class SignalEngine:
                         "spread_bps": spread_bps,
                         "funding_rate": funding_rate
                     }
-                )
+                ))
 
         swept_high = (high > swing_high) and (close < swing_high)
         rejection_bear = (upper_wick_ratio >= 0.35) and (close < open_p) and (curr_rsi >= 52.0)
@@ -201,7 +231,7 @@ class SignalEngine:
                     f"RSI exhaustion filter passed ({curr_rsi:.1f} >= 52)",
                     f"Spread healthy ({spread_bps:.1f} bps)"
                 ]
-                return SignalEvent(
+                return self._emit_signal(SignalEvent(
                     symbol=symbol,
                     direction="SELL",
                     archetype="LIQUIDITY_SWEEP",
@@ -220,7 +250,7 @@ class SignalEngine:
                         "spread_bps": spread_bps,
                         "funding_rate": funding_rate
                     }
-                )
+                ))
 
         # ---------------------------------------------------------------------
         # STRATEGY 2: INSTITUTIONAL TREND PULLBACK & VALUE RETEST (Continuation)
@@ -251,7 +281,7 @@ class SignalEngine:
                             f"Momentum expanding ({latest_mom:+.2f}) | RSI healthy ({curr_rsi:.1f})",
                             f"Macro Trend: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})"
                         ]
-                        return SignalEvent(
+                        return self._emit_signal(SignalEvent(
                             symbol=symbol,
                             direction="BUY",
                             archetype="TREND_PULLBACK",
@@ -269,7 +299,7 @@ class SignalEngine:
                                 "momentum": latest_mom,
                                 "regime": verdict.regime.value
                             }
-                        )
+                        ))
 
             # Bearish Pullback to Value Zone + Confirmed Break Below Prior Bar Low
             if "SELL" in verdict.allowed_directions:
@@ -291,7 +321,7 @@ class SignalEngine:
                             f"Negative momentum expanding ({latest_mom:+.2f}) | RSI healthy ({curr_rsi:.1f})",
                             f"Macro Trend: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})"
                         ]
-                        return SignalEvent(
+                        return self._emit_signal(SignalEvent(
                             symbol=symbol,
                             direction="SELL",
                             archetype="TREND_PULLBACK",
@@ -309,7 +339,7 @@ class SignalEngine:
                                 "momentum": latest_mom,
                                 "regime": verdict.regime.value
                             }
-                        )
+                        ))
 
         # ---------------------------------------------------------------------
         # STRATEGY 3: VOLATILITY SQUEEZE BREAKOUT RELEASE (Controlled Entry)
@@ -332,7 +362,7 @@ class SignalEngine:
                         f"Regime confirmed: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})",
                         f"Spread healthy ({spread_bps:.1f} bps <= {cfg.max_spread_bps if cfg else 8.0} bps)"
                     ]
-                    return SignalEvent(
+                    return self._emit_signal(SignalEvent(
                         symbol=symbol,
                         direction="BUY",
                         archetype="SQUEEZE_BREAKOUT",
@@ -348,7 +378,7 @@ class SignalEngine:
                             "momentum": latest_mom,
                             "regime": verdict.regime.value
                         }
-                    )
+                    ))
 
         if "SELL" in verdict.allowed_directions and squeeze_fired and (30.0 <= curr_rsi <= 55.0):
             if (close < lower_bb) and (latest_mom < 0) and volume_spike:
@@ -363,7 +393,7 @@ class SignalEngine:
                         f"Regime confirmed: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})",
                         f"Spread healthy ({spread_bps:.1f} bps)"
                     ]
-                    return SignalEvent(
+                    return self._emit_signal(SignalEvent(
                         symbol=symbol,
                         direction="SELL",
                         archetype="SQUEEZE_BREAKOUT",
@@ -379,6 +409,6 @@ class SignalEngine:
                             "momentum": latest_mom,
                             "regime": verdict.regime.value
                         }
-                    )
+                    ))
 
         return None

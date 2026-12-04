@@ -10,8 +10,10 @@ Features:
 """
 
 import os
+import re
 import sys
 import time
+import html as html_lib
 import logging
 import requests
 from datetime import datetime, timezone
@@ -137,7 +139,7 @@ class TradeNotifier:
         funding_str = f"{funding_rate * 100:+.4f}%" if funding_rate else "0.0000%"
 
         confluences = getattr(signal, "confluences", [])
-        confluences_html = "\n".join([f"  • {c}" for c in confluences]) if confluences else "  • Quantitative Regime & Volatility Alignment"
+        confluences_html = "\n".join([f"  • {html_lib.escape(str(c))}" for c in confluences]) if confluences else "  • Quantitative Regime &amp; Volatility Alignment"
 
         notional_val = sizing.quantity * sizing.entry_price
         risk_pct = (sizing.dollar_risk / equity * 100.0) if equity > 0 else settings.risk_percent
@@ -181,7 +183,7 @@ class TradeNotifier:
         icon = "🟢" if signal.direction == "BUY" else "🔴"
         spread_price = signal.metadata.get("spread_price", "N/A") if hasattr(signal, "metadata") else "N/A"
         confluences = getattr(signal, "confluences", [])
-        confluences_html = "\n".join([f"• {c}" for c in confluences])
+        confluences_html = "\n".join([f"• {html_lib.escape(str(c))}" for c in confluences])
 
         html = (
             f"🚨 <b>ZUPERIOR MT5 SIGNAL ALERT</b> 🚨\n"
@@ -283,6 +285,18 @@ class TradeNotifier:
             resp = requests.post(url, json=payload, timeout=8)
             if resp.status_code == 200:
                 logger.info(f"Telegram alert successfully dispatched to chat {self.telegram_chat_id}")
+            elif resp.status_code == 400:
+                logger.warning(f"Telegram HTML rejected (400): {resp.text}. Retrying as plain text...")
+                plain_text = html_lib.unescape(re.sub(r"<[^>]+>", "", html_text))
+                retry_resp = requests.post(url, json={
+                    "chat_id": self.telegram_chat_id,
+                    "text": plain_text,
+                    "disable_web_page_preview": True
+                }, timeout=8)
+                if retry_resp.status_code == 200:
+                    logger.info(f"Telegram plain-text fallback alert delivered to chat {self.telegram_chat_id}")
+                else:
+                    logger.warning(f"Telegram fallback responded with {retry_resp.status_code}: {retry_resp.text}")
             else:
                 logger.warning(f"Telegram API responded with {resp.status_code}: {resp.text}")
         except Exception as e:

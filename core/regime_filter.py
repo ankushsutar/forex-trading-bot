@@ -125,12 +125,24 @@ class RegimeFilter:
         metrics["atr"] = round(latest_atr, 4)
         metrics["atr_percentile"] = round(atr_percentile, 1)
 
-        # 4. Macro Structure & Moving Averages
-        target_df = df_htf if (df_htf is not None and len(df_htf) >= 50) else df_ltf
-        ema21 = calculate_ema(target_df['close'], 21)
-        ema50 = calculate_ema(target_df['close'], 50)
-        ema200 = calculate_ema(target_df['close'], 200)
-        latest_close = float(target_df['close'].iloc[-1])
+        # 4. Macro Structure & Moving Averages (Auto-resample 5m -> 1H if df_htf not provided)
+        htf_df = df_htf
+        if htf_df is None and isinstance(df_ltf.index, pd.DatetimeIndex) and len(df_ltf) >= 120:
+            try:
+                resampled = df_ltf.resample("1h").agg({
+                    "open": "first",
+                    "high": "max",
+                    "low": "min",
+                    "close": "last",
+                }).dropna()
+                if len(resampled) >= 10:
+                    htf_df = resampled
+            except Exception:
+                htf_df = None
+
+        ema21 = calculate_ema(df_ltf['close'], 21)
+        ema50 = calculate_ema(df_ltf['close'], 50)
+        ema200 = calculate_ema(df_ltf['close'], 200)
         curr_ema21 = float(ema21.iloc[-1])
         curr_ema50 = float(ema50.iloc[-1])
         curr_ema200 = float(ema200.iloc[-1])
@@ -139,29 +151,36 @@ class RegimeFilter:
         metrics["ema50"] = round(curr_ema50, 2)
         metrics["ema200"] = round(curr_ema200, 2)
 
-        # Macro trend alignment: EMA50 vs EMA200, with EMA21 slope support
-        is_macro_bull = (curr_ema50 >= curr_ema200) or (curr_ema21 > curr_ema50 and latest_close > curr_ema50)
-        is_macro_bear = (curr_ema50 <= curr_ema200) or (curr_ema21 < curr_ema50 and latest_close < curr_ema50)
+        # True 1H HTF directional bias (EMA 9 vs EMA 21 on >= 25 1H bars when available)
+        htf_bull = True
+        htf_bear = True
+        if htf_df is not None and len(htf_df) >= 25:
+            htf_ema_fast = float(calculate_ema(htf_df['close'], 9).iloc[-1])
+            htf_ema_slow = float(calculate_ema(htf_df['close'], 21).iloc[-1])
+            htf_close = float(htf_df['close'].iloc[-1])
+            htf_bull = (htf_ema_fast >= htf_ema_slow) and (htf_close >= htf_ema_slow * 0.997)
+            htf_bear = (htf_ema_fast <= htf_ema_slow) and (htf_close <= htf_ema_slow * 1.003)
+            metrics["htf_bias"] = "BULL" if htf_bull else ("BEAR" if htf_bear else "NEUTRAL")
 
         # 5. Regime Synthesis
-        # State A: Directional Trend (ADX >= 20.0)
+        # State A: Directional Trend (ADX >= 20.0 + 1H Structure Alignment)
         if latest_adx >= 20.0:
-            if curr_ema50 >= curr_ema200:
+            if curr_ema50 >= curr_ema200 and htf_bull:
                 dirs = ["BUY"] if longs_permitted else []
                 return RegimeVerdict(
                     regime=MarketRegime.TRENDING_BULL,
                     is_tradeable=len(dirs) > 0,
                     allowed_directions=dirs,
-                    reason=f"Bullish trend confirmed: ADX {latest_adx:.1f} >= 20, EMA50 >= EMA200.",
+                    reason=f"Bullish trend confirmed: ADX {latest_adx:.1f} >= 20, EMA50 >= EMA200 & 1H Bullish.",
                     metrics=metrics
                 )
-            else:
+            elif curr_ema50 < curr_ema200 and htf_bear:
                 dirs = ["SELL"] if shorts_permitted else []
                 return RegimeVerdict(
                     regime=MarketRegime.TRENDING_BEAR,
                     is_tradeable=len(dirs) > 0,
                     allowed_directions=dirs,
-                    reason=f"Bearish trend confirmed: ADX {latest_adx:.1f} >= 20, EMA50 < EMA200.",
+                    reason=f"Bearish trend confirmed: ADX {latest_adx:.1f} >= 20, EMA50 < EMA200 & 1H Bearish.",
                     metrics=metrics
                 )
 
