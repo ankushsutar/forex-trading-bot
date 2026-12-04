@@ -125,46 +125,48 @@ class RegimeFilter:
         metrics["atr"] = round(latest_atr, 4)
         metrics["atr_percentile"] = round(atr_percentile, 1)
 
-        # 4. Macro Structure (HTF if provided, else LTF 50/200)
+        # 4. Macro Structure & Moving Averages
         target_df = df_htf if (df_htf is not None and len(df_htf) >= 50) else df_ltf
+        ema21 = calculate_ema(target_df['close'], 21)
         ema50 = calculate_ema(target_df['close'], 50)
         ema200 = calculate_ema(target_df['close'], 200)
         latest_close = float(target_df['close'].iloc[-1])
+        curr_ema21 = float(ema21.iloc[-1])
         curr_ema50 = float(ema50.iloc[-1])
         curr_ema200 = float(ema200.iloc[-1])
 
+        metrics["ema21"] = round(curr_ema21, 2)
         metrics["ema50"] = round(curr_ema50, 2)
         metrics["ema200"] = round(curr_ema200, 2)
 
-        is_macro_bull = (curr_ema50 > curr_ema200) and (latest_close >= curr_ema50)
-        is_macro_bear = (curr_ema50 < curr_ema200) and (latest_close <= curr_ema50)
+        # Macro trend alignment: EMA50 vs EMA200, with EMA21 slope support
+        is_macro_bull = (curr_ema50 >= curr_ema200) or (curr_ema21 > curr_ema50 and latest_close > curr_ema50)
+        is_macro_bear = (curr_ema50 <= curr_ema200) or (curr_ema21 < curr_ema50 and latest_close < curr_ema50)
 
         # 5. Regime Synthesis
-        # State A: Strong Trend
-        if latest_adx >= self.adx_trending and atr_percentile >= 40.0:
-            if is_macro_bull and plus_di > minus_di:
+        # State A: Directional Trend (ADX >= 20.0)
+        if latest_adx >= 20.0:
+            if curr_ema50 >= curr_ema200:
                 dirs = ["BUY"] if longs_permitted else []
-                reason = "Bullish trend confirmed: ADX > 25, expanding ATR, EMA50 > EMA200."
                 return RegimeVerdict(
                     regime=MarketRegime.TRENDING_BULL,
                     is_tradeable=len(dirs) > 0,
                     allowed_directions=dirs,
-                    reason=reason,
+                    reason=f"Bullish trend confirmed: ADX {latest_adx:.1f} >= 20, EMA50 >= EMA200.",
                     metrics=metrics
                 )
-            elif is_macro_bear and minus_di > plus_di:
+            else:
                 dirs = ["SELL"] if shorts_permitted else []
-                reason = "Bearish trend confirmed: ADX > 25, expanding ATR, EMA50 < EMA200."
                 return RegimeVerdict(
                     regime=MarketRegime.TRENDING_BEAR,
                     is_tradeable=len(dirs) > 0,
                     allowed_directions=dirs,
-                    reason=reason,
+                    reason=f"Bearish trend confirmed: ADX {latest_adx:.1f} >= 20, EMA50 < EMA200.",
                     metrics=metrics
                 )
 
-        # State B: Mean-Reverting / Ranging
-        if latest_adx < self.adx_ranging and atr_percentile <= 60.0:
+        # State B: Mean-Reverting / Ranging (ADX < 20.0)
+        if latest_adx < 20.0 and atr_percentile <= 65.0:
             dirs = []
             if longs_permitted:
                 dirs.append("BUY")
@@ -174,7 +176,7 @@ class RegimeFilter:
                 regime=MarketRegime.MEAN_REVERTING,
                 is_tradeable=len(dirs) > 0,
                 allowed_directions=dirs,
-                reason="Mean-reverting regime: Low ADX (< 20) with compressed volatility. Suitable for liquidity sweep reversals.",
+                reason=f"Mean-reverting regime: ADX {latest_adx:.1f} < 20. High expectancy for session liquidity sweeps.",
                 metrics=metrics
             )
 
@@ -183,6 +185,6 @@ class RegimeFilter:
             regime=MarketRegime.CHOP_NO_TRADE,
             is_tradeable=False,
             allowed_directions=[],
-            reason=f"Chop / Indeterminate state: ADX {latest_adx:.1f} lacks strong trend or clear range bounds.",
+            reason=f"Chop / Indeterminate state: ADX {latest_adx:.1f} with mixed directional structure.",
             metrics=metrics
         )

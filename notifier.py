@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import Dict, Any, Optional, Tuple, List
 
 from config.settings import settings
+from config.symbols import SYMBOL_BROKER_MAP
 from config import cfg
 
 logger = logging.getLogger("Notifier")
@@ -143,16 +144,23 @@ class TradeNotifier:
 
         bar_time_str = signal.bar_time.strftime("%Y-%m-%d %H:%M:%S UTC") if isinstance(signal.bar_time, datetime) else str(signal.bar_time)
 
+        broker_info = SYMBOL_BROKER_MAP.get(sizing.symbol, {})
+        asset_name = broker_info.get("asset_name", sizing.symbol)
+        mt5_list_str = " / ".join(broker_info.get("mt5_symbols", [sizing.symbol]))
+        primary_mt5 = broker_info.get("primary_mt5", sizing.symbol)
+
         html = (
-            f"🚀 <b>BINANCE QUANTITATIVE SIGNAL ALERT</b> 🚀\n"
+            f"🚀 <b>QUANTITATIVE INSTITUTIONAL SIGNAL ALERT</b> 🚀\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            f"🎯 <b>Pair:</b> <code>{sizing.symbol}</code> ({mode_badge})\n"
+            f"🎯 <b>Asset:</b> <b>{asset_name}</b>\n"
+            f"📱 <b>Zuperior MT5:</b> <code>{mt5_list_str}</code> (Trade: <b>{primary_mt5}</b>)\n"
+            f"📡 <b>Feed Pair:</b> <code>{sizing.symbol}</code> ({mode_badge})\n"
             f"⚡ <b>Action:</b> {icon} <b>{action_text}</b>\n"
             f"📊 <b>Archetype:</b> {signal.archetype.replace('_', ' ').title()}\n"
             f"🌐 <b>Mode:</b> <code>{env_badge}</code>\n"
             f"\n"
             f"💰 <b>ENTRY:</b> <code>${sizing.entry_price:,.2f}</code>\n"
-            f"🛑 <b>STOP LOSS:</b> <code>${sizing.stop_loss:,.2f}</code> (Dist: ${abs(sizing.entry_price - sizing.stop_loss):,.2f})\n"
+            f"🛑 <b>STOP LOSS:</b> <code>${sizing.stop_loss:,.2f}</code> (Risk Dist: ${abs(sizing.entry_price - sizing.stop_loss):,.2f})\n"
             f"🎯 <b>TAKE PROFIT 1:</b> <code>${sizing.take_profit_1:,.2f}</code> (<b>R:R 1:{sizing.risk_reward_ratio:.2f}</b>)\n"
             f"🚀 <b>TAKE PROFIT 2:</b> <code>${sizing.take_profit_2:,.2f}</code> (Runner)\n"
             f"\n"
@@ -161,7 +169,7 @@ class TradeNotifier:
             f"• <b>Risk Capital:</b> ${sizing.dollar_risk:,.2f} ({risk_pct:.1f}% of ${equity:,.2f})\n"
             f"• <b>Live Spread:</b> {spread_bps:.1f} bps | <b>8h Funding:</b> {funding_str}\n"
             f"\n"
-            f"🔍 <b>Confluences Verified:</b>\n"
+            f"🔍 <b>Institutional Confluences:</b>\n"
             f"{confluences_html}\n"
             f"\n"
             f"🕒 <b>Bar Timestamp:</b> <code>{bar_time_str}</code>"
@@ -207,11 +215,16 @@ class TradeNotifier:
         cyan = "\033[96m"
         yellow = "\033[93m"
 
+        broker_info = SYMBOL_BROKER_MAP.get(sizing.symbol, {})
+        asset_name = broker_info.get("asset_name", sizing.symbol)
+        mt5_list_str = " / ".join(broker_info.get("mt5_symbols", [sizing.symbol]))
+
         banner = (
             f"\n{bold}{cyan}╔══════════════════════════════════════════════════════════════════════╗{reset}\n"
-            f"{bold}{cyan}║                 BINANCE QUANTITATIVE SIGNAL ALERT                    ║{reset}\n"
+            f"{bold}{cyan}║                 QUANTITATIVE INSTITUTIONAL SIGNAL ALERT              ║{reset}\n"
             f"{bold}{cyan}╚══════════════════════════════════════════════════════════════════════╝{reset}\n"
-            f"{bold}Pair:{reset}   {sizing.symbol} ({settings.trading_mode.value}) | Mode: {settings.execution_env.value}\n"
+            f"{bold}Asset:{reset}  {asset_name} | {bold}Zuperior MT5:{reset} {mt5_list_str}\n"
+            f"{bold}Feed:{reset}   {sizing.symbol} ({settings.trading_mode.value}) | Mode: {settings.execution_env.value}\n"
             f"{bold}Action:{reset} {dir_color}{sizing.direction}{reset}\n"
             f"{bold}Archetype:{reset} {signal.archetype}\n"
             f"──────────────────────────────────────────────────────────────────────\n"

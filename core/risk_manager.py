@@ -61,9 +61,9 @@ class RiskManager:
         self._circuit_breaker_tripped: bool = False
         self._open_positions: Dict[str, dict] = {}
 
-    def set_account_equity(self, equity: float):
+    def set_account_equity(self, equity: float, current_date: Optional[date] = None):
         """Updates internal equity tracking and monitors intraday drawdown."""
-        today = datetime.now(timezone.utc).date()
+        today = current_date or datetime.now(timezone.utc).date()
 
         # Reset daily baseline at 00:00 UTC
         if today != self._current_date:
@@ -94,12 +94,18 @@ class RiskManager:
     def calculate_order_sizing(
         self,
         signal: SignalEvent,
-        account_equity: float
+        account_equity: float,
+        current_date: Optional[date] = None
     ) -> SizingResult:
         """
         Calculates exact crypto base quantity normalized to Binance stepSize and verified against minNotional.
         """
-        self.set_account_equity(account_equity)
+        bar_d = current_date
+        if bar_d is None and hasattr(signal, "bar_time"):
+            bar_time_val = signal.bar_time
+            if hasattr(bar_time_val, "date"):
+                bar_d = bar_time_val.date()
+        self.set_account_equity(account_equity, current_date=bar_d)
 
         # 1. Gatekeeper: Portfolio Circuit Breaker
         if self._circuit_breaker_tripped:
@@ -154,6 +160,13 @@ class RiskManager:
 
         # Crypto base quantity formula: Qty = Risk_USD / |Entry - StopLoss|
         raw_quantity = intended_risk_usd / risk_dist
+
+        # Institutional Leverage Guard: Enforce isolated leverage cap to prevent fee drag
+        cfg = SYMBOL_REGISTRY.get(signal.symbol)
+        leverage_cap = cfg.leverage_cap if cfg else 5
+        max_notional = account_equity * leverage_cap
+        max_allowed_qty = max_notional / max(signal.entry_price, 0.0001)
+        raw_quantity = min(raw_quantity, max_allowed_qty)
 
         # 5. Rounding via ExchangeMetadata
         rounded_entry = self.metadata.round_price(signal.symbol, signal.entry_price)

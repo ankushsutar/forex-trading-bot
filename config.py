@@ -49,6 +49,7 @@ class GatekeeperLimits:
     # Hard absolute maximum spread allowed in points/price units
     max_spread_gold: float = float(os.getenv("MAX_SPREAD_GOLD", "0.60"))  # $0.60 (60 points on 2 decimals)
     max_spread_btc: float = float(os.getenv("MAX_SPREAD_BTC", "50.0"))    # $50.00
+    max_spread_eth: float = float(os.getenv("MAX_SPREAD_ETH", "3.0"))     # $3.00
     max_spread_nasdaq: float = float(os.getenv("MAX_SPREAD_NASDAQ", "3.5"))  # 3.5 index points
 
     # Peak Liquidity Windows in UTC (HH:MM format)
@@ -111,6 +112,10 @@ SYMBOL_CANDIDATES: Dict[str, List[str]] = {
     "BITCOIN": [
         "BTCUSD.pro", "BTCUSD.raw", "BTCUSD.ecn", "BTCUSDm", "BTCUSD.s",
         "BTCUSD+", "BTCUSD", "BTCUSDT.pro", "BTCUSDT.raw", "BTCUSDT", "BITCOIN"
+    ],
+    "ETHEREUM": [
+        "ETHUSD.pro", "ETHUSD.raw", "ETHUSD.ecn", "ETHUSDm", "ETHUSD.s",
+        "ETHUSD+", "ETHUSD", "ETHUSDT.pro", "ETHUSDT.raw", "ETHUSDT", "ETHEREUM"
     ],
     "NASDAQ": [
         "USTEC.pro", "USTEC.raw", "USTEC.ecn", "USTECm", "USTEC",

@@ -86,6 +86,28 @@ class SignalEngine:
         atr_series = calculate_atr(df_ltf, period=14)
         latest_atr = float(atr_series.iloc[-1])
 
+        # Dual Moving Average Ribbon for Dynamic Value & Trend Alignment
+        ema9_s = calculate_ema(df_ltf['close'], 9)
+        ema21_s = calculate_ema(df_ltf['close'], 21)
+        ema50_s = calculate_ema(df_ltf['close'], 50)
+        ema200_s = calculate_ema(df_ltf['close'], 200)
+
+        curr_ema9 = float(ema9_s.iloc[-1])
+        curr_ema21 = float(ema21_s.iloc[-1])
+        curr_ema50 = float(ema50_s.iloc[-1])
+        curr_ema200 = float(ema200_s.iloc[-1])
+
+        # Squeeze Momentum Oscillators
+        bb_df = calculate_bollinger_bands(df_ltf['close'], 20, 2.0)
+        kc_df = calculate_keltner_channels(df_ltf, 20, 1.5, 14)
+        squeeze_series = detect_squeeze(df_ltf, 20, 2.0, 20, 1.5)
+        momentum_series = calculate_squeeze_momentum(df_ltf, 20, 20)
+
+        latest_mom = float(momentum_series.iloc[-1])
+        prev_mom = float(momentum_series.iloc[-2])
+        upper_bb = float(bb_df['bb_upper'].iloc[-1])
+        lower_bb = float(bb_df['bb_lower'].iloc[-1])
+
         # Current closed bar is index -1
         bar = df_ltf.iloc[-1]
         prev_bar = df_ltf.iloc[-2]
@@ -96,49 +118,126 @@ class SignalEngine:
         bar_time = df_ltf.index[-1]
         candle_range = max(high - low, 0.0001)
 
+        # Volume Profile
+        vol_col = 'volume' if 'volume' in df_ltf.columns else 'tick_volume'
+        vol_sma = calculate_sma(df_ltf[vol_col].astype(float), 20)
+        curr_vol = float(bar[vol_col])
+        avg_vol = float(vol_sma.iloc[-1]) if not np.isnan(vol_sma.iloc[-1]) else curr_vol
+        vol_ratio = curr_vol / avg_vol if avg_vol > 0 else 1.0
+
+        # Multi-Hour Swing Liquidity Extremes (50-bar lookback ~ 4.2 hours on M5)
+        lookback = min(len(df_ltf) - 2, 50)
+        swing_high = float(df_ltf['high'].iloc[-lookback-1:-1].max())
+        swing_low = float(df_ltf['low'].iloc[-lookback-1:-1].min())
+
+        # Current closed bar metrics
+        lower_wick = min(open_p, close) - low
+        upper_wick = high - max(open_p, close)
+        lower_wick_ratio = lower_wick / candle_range
+        upper_wick_ratio = upper_wick / candle_range
+
         # ---------------------------------------------------------------------
-        # ARCHETYPE 1: VOLATILITY SQUEEZE BREAKOUT (Trend Continuation)
+        # STRATEGY 1: INSTITUTIONAL SESSION / SWING LIQUIDITY SWEEP (Reversal)
+        # ---------------------------------------------------------------------
+        # Bullish Sweep of Lows: Pierced prior swing low, but closed back above with absorption wick
+        swept_low = (low < swing_low) and (close > swing_low)
+        rejection_bull = (lower_wick_ratio >= 0.28) and (close >= open_p or close >= (low + 0.45 * candle_range))
+
+        if "BUY" in verdict.allowed_directions and swept_low and rejection_bull:
+            sl = min(low - (0.35 * latest_atr), close - (atr_mult * latest_atr))
+            risk_dist = abs(close - sl)
+            if risk_dist >= 0.8 * latest_atr:
+                tp1 = close + (2.5 * risk_dist)
+                tp2 = max(swing_high, close + (3.5 * risk_dist))
+                confluences = [
+                    f"Liquidity swept below 50-bar low (${swing_low:,.2f})",
+                    f"Institutional absorption wick printed ({lower_wick_ratio:.1%})",
+                    f"Reclaim of key structure (Close ${close:,.2f} > Swing Low)",
+                    f"Spread healthy ({spread_bps:.1f} bps <= {cfg.max_spread_bps if cfg else 8.0} bps)"
+                ]
+                return SignalEvent(
+                    symbol=symbol,
+                    direction="BUY",
+                    archetype="LIQUIDITY_SWEEP",
+                    entry_price=close,
+                    stop_loss=sl,
+                    take_profit_1=tp1,
+                    take_profit_2=tp2,
+                    risk_reward_ratio=2.5,
+                    confluences=confluences,
+                    bar_time=bar_time,
+                    metrics={
+                        "swept_level": swing_low,
+                        "wick_ratio": lower_wick_ratio,
+                        "regime": verdict.regime.value,
+                        "spread_bps": spread_bps,
+                        "funding_rate": funding_rate
+                    }
+                )
+
+        # Bearish Sweep of Highs: Pierced prior swing high, but closed back below with rejection wick
+        swept_high = (high > swing_high) and (close < swing_high)
+        rejection_bear = (upper_wick_ratio >= 0.28) and (close <= open_p or close <= (high - 0.45 * candle_range))
+
+        if "SELL" in verdict.allowed_directions and swept_high and rejection_bear:
+            sl = max(high + (0.35 * latest_atr), close + (atr_mult * latest_atr))
+            risk_dist = abs(close - sl)
+            if risk_dist >= 0.8 * latest_atr:
+                tp1 = close - (2.5 * risk_dist)
+                tp2 = min(swing_low, close - (3.5 * risk_dist))
+                confluences = [
+                    f"Liquidity swept above 50-bar high (${swing_high:,.2f})",
+                    f"Institutional exhaustion wick printed ({upper_wick_ratio:.1%})",
+                    f"Reclaim of key structure (Close ${close:,.2f} < Swing High)",
+                    f"Spread healthy ({spread_bps:.1f} bps)"
+                ]
+                return SignalEvent(
+                    symbol=symbol,
+                    direction="SELL",
+                    archetype="LIQUIDITY_SWEEP",
+                    entry_price=close,
+                    stop_loss=sl,
+                    take_profit_1=tp1,
+                    take_profit_2=tp2,
+                    risk_reward_ratio=2.5,
+                    confluences=confluences,
+                    bar_time=bar_time,
+                    metrics={
+                        "swept_level": swing_high,
+                        "wick_ratio": upper_wick_ratio,
+                        "regime": verdict.regime.value,
+                        "spread_bps": spread_bps,
+                        "funding_rate": funding_rate
+                    }
+                )
+
+        # ---------------------------------------------------------------------
+        # STRATEGY 2: INSTITUTIONAL TREND PULLBACK & VALUE RETEST (Continuation)
         # ---------------------------------------------------------------------
         if verdict.regime in (MarketRegime.TRENDING_BULL, MarketRegime.TRENDING_BEAR):
-            bb_df = calculate_bollinger_bands(df_ltf['close'], 20, 2.0)
-            kc_df = calculate_keltner_channels(df_ltf, 20, 1.5, 14)
-            squeeze_series = detect_squeeze(df_ltf, 20, 2.0, 20, 1.5)
-            momentum_series = calculate_squeeze_momentum(df_ltf, 20, 20)
-
-            # Lookback 2 to 6 bars for squeeze compression
-            prior_squeeze = bool(squeeze_series.iloc[-6:-1].any())
-            currently_in_squeeze = bool(squeeze_series.iloc[-1])
-            squeeze_fired = prior_squeeze and not currently_in_squeeze
-
-            vol_col = 'volume' if 'volume' in df_ltf.columns else 'tick_volume'
-            vol_sma = calculate_sma(df_ltf[vol_col].astype(float), 20)
-            curr_vol = float(bar[vol_col])
-            avg_vol = float(vol_sma.iloc[-1]) if not np.isnan(vol_sma.iloc[-1]) else curr_vol
-            vol_ratio = curr_vol / avg_vol if avg_vol > 0 else 1.0
-            volume_spike = vol_ratio >= 1.4
-
-            upper_bb = float(bb_df['bb_upper'].iloc[-1])
-            lower_bb = float(bb_df['bb_lower'].iloc[-1])
-            latest_mom = float(momentum_series.iloc[-1])
-
-            # Bullish Breakout
+            # Bullish Pullback to Value Zone (EMA21 / EMA50)
             if "BUY" in verdict.allowed_directions:
-                if (close > upper_bb) and (latest_mom > 0) and volume_spike and (squeeze_fired or not currently_in_squeeze):
-                    sl = max(lower_bb, close - (atr_mult * latest_atr))
+                is_bull_structure = (curr_ema21 >= curr_ema50 * 0.998) and (close > curr_ema50 * 0.995)
+                tested_value = low <= curr_ema21 * 1.002
+                buyer_defended = (lower_wick_ratio >= 0.22) and (close >= open_p) and (close >= curr_ema21 * 0.998)
+                mom_positive = (latest_mom > 0) or (latest_mom > prev_mom)
+
+                if is_bull_structure and tested_value and buyer_defended and mom_positive:
+                    sl = min(low, curr_ema50, close - (atr_mult * latest_atr))
                     risk_dist = abs(close - sl)
-                    if risk_dist > 0:
+                    if risk_dist >= 0.8 * latest_atr:
                         tp1 = close + (2.5 * risk_dist)
                         tp2 = close + (4.0 * risk_dist)
                         confluences = [
-                            f"Volatility squeeze expansion release (Vol ratio: {vol_ratio:.2f}x)",
-                            f"Squeeze momentum positive ({latest_mom:.2f})",
-                            f"Regime confirmed: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})",
-                            f"Spread healthy ({spread_bps:.1f} bps <= {cfg.max_spread_bps if cfg else 8.0} bps)"
+                            f"Trend Pullback test of dynamic EMA 21/50 value zone",
+                            f"Buyer absorption wick printed ({lower_wick_ratio:.1%})",
+                            f"Momentum aligned (Oscillator {latest_mom:+.2f})",
+                            f"Macro Trend: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})"
                         ]
                         return SignalEvent(
                             symbol=symbol,
                             direction="BUY",
-                            archetype="SQUEEZE_BREAKOUT",
+                            archetype="TREND_PULLBACK",
                             entry_price=close,
                             stop_loss=sl,
                             take_profit_1=tp1,
@@ -147,30 +246,36 @@ class SignalEngine:
                             confluences=confluences,
                             bar_time=bar_time,
                             metrics={
-                                "vol_ratio": vol_ratio,
+                                "ema21": curr_ema21,
+                                "ema50": curr_ema50,
                                 "momentum": latest_mom,
                                 "regime": verdict.regime.value
                             }
                         )
 
-            # Bearish Breakdown
+            # Bearish Pullback to Value Zone (EMA21 / EMA50)
             if "SELL" in verdict.allowed_directions:
-                if (close < lower_bb) and (latest_mom < 0) and volume_spike and (squeeze_fired or not currently_in_squeeze):
-                    sl = min(upper_bb, close + (atr_mult * latest_atr))
+                is_bear_structure = (curr_ema21 <= curr_ema50 * 1.002) and (close < curr_ema50 * 1.005)
+                tested_value = high >= curr_ema21 * 0.998
+                seller_defended = (upper_wick_ratio >= 0.22) and (close <= open_p) and (close <= curr_ema21 * 1.002)
+                mom_negative = (latest_mom < 0) or (latest_mom < prev_mom)
+
+                if is_bear_structure and tested_value and seller_defended and mom_negative:
+                    sl = max(high, curr_ema50, close + (atr_mult * latest_atr))
                     risk_dist = abs(close - sl)
-                    if risk_dist > 0:
+                    if risk_dist >= 0.8 * latest_atr:
                         tp1 = close - (2.5 * risk_dist)
                         tp2 = close - (4.0 * risk_dist)
                         confluences = [
-                            f"Volatility squeeze breakdown release (Vol ratio: {vol_ratio:.2f}x)",
-                            f"Squeeze momentum negative ({latest_mom:.2f})",
-                            f"Regime confirmed: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})",
-                            f"Spread healthy ({spread_bps:.1f} bps)"
+                            f"Bearish Pullback test of dynamic EMA 21/50 resistance",
+                            f"Seller rejection wick printed ({upper_wick_ratio:.1%})",
+                            f"Negative momentum acceleration ({latest_mom:+.2f})",
+                            f"Macro Trend: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})"
                         ]
                         return SignalEvent(
                             symbol=symbol,
                             direction="SELL",
-                            archetype="SQUEEZE_BREAKOUT",
+                            archetype="TREND_PULLBACK",
                             entry_price=close,
                             stop_loss=sl,
                             take_profit_1=tp1,
@@ -179,42 +284,39 @@ class SignalEngine:
                             confluences=confluences,
                             bar_time=bar_time,
                             metrics={
-                                "vol_ratio": vol_ratio,
+                                "ema21": curr_ema21,
+                                "ema50": curr_ema50,
                                 "momentum": latest_mom,
                                 "regime": verdict.regime.value
                             }
                         )
 
         # ---------------------------------------------------------------------
-        # ARCHETYPE 2: LIQUIDITY SWEEP & REVERSAL (Mean Reversion)
+        # STRATEGY 3: VOLATILITY SQUEEZE BREAKOUT RELEASE (Controlled Entry)
         # ---------------------------------------------------------------------
-        elif verdict.regime == MarketRegime.MEAN_REVERTING:
-            # Lookback recent 20 bars high/low as liquidity reference
-            recent_high = float(df_ltf['high'].iloc[-21:-1].max())
-            recent_low = float(df_ltf['low'].iloc[-21:-1].min())
-            ema9 = calculate_ema(df_ltf['close'], 9)
+        prior_squeeze = bool(squeeze_series.iloc[-6:-1].any())
+        currently_in_squeeze = bool(squeeze_series.iloc[-1])
+        squeeze_fired = prior_squeeze and not currently_in_squeeze
+        volume_spike = vol_ratio >= 1.35
 
-            # Bullish Sweep of Lows
-            lower_wick = min(open_p, close) - low
-            rejection_wick_bull = (lower_wick / candle_range) >= 0.40
-            swept_low = (low < recent_low) and (close > recent_low)
-
-            if "BUY" in verdict.allowed_directions and swept_low and rejection_wick_bull:
-                sl = low - (0.5 * latest_atr)
+        # Bullish Squeeze Breakout: requires volume spike and controlled distance from band
+        if "BUY" in verdict.allowed_directions and (squeeze_fired or (not currently_in_squeeze and prior_squeeze)):
+            if (close >= upper_bb * 0.998) and (latest_mom > 0) and volume_spike:
+                sl = min(curr_ema21, close - (atr_mult * latest_atr))
                 risk_dist = abs(close - sl)
-                if risk_dist > 0:
+                if risk_dist >= 0.8 * latest_atr:
                     tp1 = close + (2.5 * risk_dist)
-                    tp2 = recent_high
+                    tp2 = close + (4.0 * risk_dist)
                     confluences = [
-                        f"Liquidity swept below recent low ({recent_low:.2f})",
-                        f"Rejection wick printed ({(lower_wick / candle_range):.1%})",
-                        f"Mean-reverting regime confirmed (ADX: {verdict.metrics.get('adx')})",
-                        f"Spread healthy ({spread_bps:.1f} bps)"
+                        f"Volatility squeeze expansion release (Vol ratio: {vol_ratio:.2f}x)",
+                        f"Squeeze momentum positive ({latest_mom:.2f})",
+                        f"Regime confirmed: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})",
+                        f"Spread healthy ({spread_bps:.1f} bps <= {cfg.max_spread_bps if cfg else 8.0} bps)"
                     ]
                     return SignalEvent(
                         symbol=symbol,
                         direction="BUY",
-                        archetype="LIQUIDITY_SWEEP",
+                        archetype="SQUEEZE_BREAKOUT",
                         entry_price=close,
                         stop_loss=sl,
                         take_profit_1=tp1,
@@ -222,30 +324,31 @@ class SignalEngine:
                         risk_reward_ratio=2.5,
                         confluences=confluences,
                         bar_time=bar_time,
-                        metrics={"swept_level": recent_low, "regime": verdict.regime.value}
+                        metrics={
+                            "vol_ratio": vol_ratio,
+                            "momentum": latest_mom,
+                            "regime": verdict.regime.value
+                        }
                     )
 
-            # Bearish Sweep of Highs
-            upper_wick = high - max(open_p, close)
-            rejection_wick_bear = (upper_wick / candle_range) >= 0.40
-            swept_high = (high > recent_high) and (close < recent_high)
-
-            if "SELL" in verdict.allowed_directions and swept_high and rejection_wick_bear:
-                sl = high + (0.5 * latest_atr)
+        # Bearish Squeeze Breakdown
+        if "SELL" in verdict.allowed_directions and (squeeze_fired or (not currently_in_squeeze and prior_squeeze)):
+            if (close <= lower_bb * 1.002) and (latest_mom < 0) and volume_spike:
+                sl = max(curr_ema21, close + (atr_mult * latest_atr))
                 risk_dist = abs(close - sl)
-                if risk_dist > 0:
+                if risk_dist >= 0.8 * latest_atr:
                     tp1 = close - (2.5 * risk_dist)
-                    tp2 = recent_low
+                    tp2 = close - (4.0 * risk_dist)
                     confluences = [
-                        f"Liquidity swept above recent high ({recent_high:.2f})",
-                        f"Rejection wick printed ({(upper_wick / candle_range):.1%})",
-                        f"Mean-reverting regime confirmed (ADX: {verdict.metrics.get('adx')})",
+                        f"Volatility squeeze breakdown release (Vol ratio: {vol_ratio:.2f}x)",
+                        f"Squeeze momentum negative ({latest_mom:.2f})",
+                        f"Regime confirmed: {verdict.regime.value} (ADX: {verdict.metrics.get('adx')})",
                         f"Spread healthy ({spread_bps:.1f} bps)"
                     ]
                     return SignalEvent(
                         symbol=symbol,
                         direction="SELL",
-                        archetype="LIQUIDITY_SWEEP",
+                        archetype="SQUEEZE_BREAKOUT",
                         entry_price=close,
                         stop_loss=sl,
                         take_profit_1=tp1,
@@ -253,7 +356,11 @@ class SignalEngine:
                         risk_reward_ratio=2.5,
                         confluences=confluences,
                         bar_time=bar_time,
-                        metrics={"swept_level": recent_high, "regime": verdict.regime.value}
+                        metrics={
+                            "vol_ratio": vol_ratio,
+                            "momentum": latest_mom,
+                            "regime": verdict.regime.value
+                        }
                     )
 
         return None

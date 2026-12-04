@@ -104,8 +104,9 @@ class EventDrivenBacktester:
         min_bars = 60
 
         for i in range(min_bars, len(df_ltf)):
-            # Closed slice up to candle i (zero future leak)
-            current_closed_slice = df_ltf.iloc[:i + 1]
+            # Closed slice up to candle i (zero future leak, bounded to last 150 bars for optimal performance)
+            start_idx = max(0, i - 150)
+            current_closed_slice = df_ltf.iloc[start_idx:i + 1]
             current_bar = df_ltf.iloc[i]
             bar_time = df_ltf.index[i]
             high = float(current_bar['high'])
@@ -137,7 +138,8 @@ class EventDrivenBacktester:
                 )
 
                 if signal is not None:
-                    sizing = self.risk_manager.calculate_order_sizing(signal, equity)
+                    bar_d = bar_time.date() if hasattr(bar_time, "date") else None
+                    sizing = self.risk_manager.calculate_order_sizing(signal, equity, current_date=bar_d)
                     if sizing.is_valid and sizing.quantity > 0:
                         # Half-spread crossing slippage on market entry
                         slip = (spread_bps / 10000.0) * 0.5 * sizing.entry_price

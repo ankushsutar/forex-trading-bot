@@ -71,8 +71,9 @@ class TestPrecisionFilters:
         assert metadata.round_quantity("BTCUSDT", 0.01599) == 0.015
         assert metadata.round_quantity("BTCUSDT", 1.2345) == 1.234
 
-        # SOLUSDT: step_size = 0.01
-        assert metadata.round_quantity("SOLUSDT", 12.459) == 12.45
+        # ETHUSDT & USTEC: step_size = 0.01
+        assert metadata.round_quantity("ETHUSDT", 12.459) == 12.45
+        assert metadata.round_quantity("USTEC", 8.919) == 8.91
 
         # PAXGUSDT: step_size = 0.0001
         assert metadata.round_quantity("PAXGUSDT", 0.12349) == 0.1234

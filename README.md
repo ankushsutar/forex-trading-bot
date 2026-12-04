@@ -12,7 +12,7 @@ It pairs non-repainting execution logic with an institutional 3-stage regime fil
 forex/
 ├── config/                     # Configuration & Environment
 │   ├── settings.py             # AppSettings, TradingMode, ExecutionEnvironment, Risk parameters
-│   └── symbols.py              # Symbol specifications (BTCUSDT, ETHUSDT, SOLUSDT, PAXGUSDT)
+│   └── symbols.py              # Symbol specifications (BTCUSDT, ETHUSDT, PAXGUSDT, USTEC)
 ├── core/                       # Quantitative Core Pipeline
 │   ├── exchange_metadata.py    # Binance exchangeInfo dynamic cache & precision rounding
 │   ├── market_stream.py        # Async WebSocket stream (kline, bookTicker, markPrice)
@@ -123,7 +123,7 @@ python3 main.py --verify-metadata
 ```
 
 ### 2. Single Market Scan (`--once`)
-Run a single evaluation pass across all registered symbols (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `PAXGUSDT`), displaying closed-bar prices, spread in bps, and market regime states:
+Run a single evaluation pass across all registered symbols (`BTCUSDT`, `ETHUSDT`, `PAXGUSDT`, `USTEC`), displaying closed-bar prices, spread in bps, and market regime states:
 ```bash
 python3 main.py --once
 ```

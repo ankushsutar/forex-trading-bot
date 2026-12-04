@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quantitative Signal Engine — Trading Desk</title>
+  <style>
+    :root {
+      --bg: #0B0E14;
+      --surface: #121722;
+      --surface-2: #181F2E;
+      --border: #242D3F;
+      --text: #ECEFF4;
+      --muted: #8892A6;
+      --accent: #D99B26;
+      --accent-soft: rgba(217, 155, 38, 0.14);
+      --green: #19A974;
+      --green-soft: rgba(25, 169, 116, 0.14);
+      --red: #DF4A5A;
+      --red-soft: rgba(223, 74, 90, 0.14);
+      --mono: "JetBrains Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: "Geist", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+      min-height: 100dvh;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    /* Top Command Bar */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 24px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 50;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      width: 32px; height: 32px; border-radius: 6px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: center;
+      color: var(--accent); font-weight: 700; font-family: var(--mono); font-size: 14px;
+    }
+    .brand h1 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+    .brand p { font-size: 12px; color: var(--muted); }
+
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--surface-2);
+    }
+    .status-pill.running { color: var(--green); border-color: rgba(25, 169, 116, 0.4); background: var(--green-soft); }
+    .status-pill.stopped { color: var(--red); border-color: rgba(223, 74, 90, 0.4); background: var(--red-soft); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .status-pill.running .dot { animation: pulse 1.8s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      min-height: 36px; padding: 7px 14px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      font-family: var(--sans); font-size: 13px; font-weight: 600;
+      cursor: pointer; transition: background-color 0.12s, border-color 0.12s, transform 0.08s;
+    }
+    .btn:hover:not(:disabled) { border-color: #3a4761; background: #1e273a; }
+    .btn:active:not(:disabled) { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-start { background: var(--green); border-color: var(--green); color: #062116; }
+    .btn-start:hover:not(:disabled) { background: #1ec085; border-color: #1ec085; }
+    .btn-stop { background: var(--red); border-color: var(--red); color: #fff; }
+    .btn-stop:hover:not(:disabled) { background: #e85d6c; border-color: #e85d6c; }
+    .btn-accent { background: var(--accent); border-color: var(--accent); color: #161003; }
+    .btn-accent:hover:not(:disabled) { background: #e6a832; border-color: #e6a832; }
+    .btn-sm { min-height: 30px; padding: 4px 10px; font-size: 12px; }
+
+    /* Container */
+    .container { max-width: 1520px; margin: 0 auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 20px; }
+
+    /* Hairline Desk Summary Strip */
+    .summary-strip {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .summary-cell {
+      padding: 14px 16px;
+      border-right: 1px solid var(--border);
+    }
+    .summary-cell:last-child { border-right: none; }
+    .summary-label { font-size: 12px; color: var(--muted); font-weight: 500; }
+    .summary-value { font-size: 20px; font-weight: 600; margin-top: 3px; }
+    .summary-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    @media (max-width: 960px) {
+      .summary-strip { grid-template-columns: repeat(2, 1fr); }
+      .summary-cell { border-bottom: 1px solid var(--border); }
+    }
+    @media (max-width: 560px) {
+      .summary-strip { grid-template-columns: 1fr; }
+      .summary-cell { border-right: none; }
+    }
+
+    /* Market Surveillance Grid */
+    .section-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+    .section-head h2 { font-size: 13px; font-weight: 600; color: var(--text); }
+    .section-head span { font-size: 12px; color: var(--muted); }
+
+    .market-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    @media (max-width: 1080px) { .market-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 600px) { .market-grid { grid-template-columns: 1fr; } }
+
+    .market-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .market-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .market-name { font-weight: 600; font-size: 14px; }
+    .market-mt5 { font-size: 11px; color: var(--accent); font-family: var(--mono); }
+    .market-price { font-size: 20px; font-weight: 600; }
+    .badge {
+      display: inline-block; padding: 2px 7px; border-radius: 4px;
+      font-size: 11px; font-weight: 600; font-family: var(--mono);
+    }
+    .badge-bull { background: var(--green-soft); color: var(--green); }
+    .badge-bear { background: var(--red-soft); color: var(--red); }
+    .badge-range { background: var(--accent-soft); color: var(--accent); }
+    .badge-chop { background: rgba(136, 146, 166, 0.14); color: var(--muted); }
+    .market-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); padding-top: 8px; }
+    .market-reason { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Workspace Split */
+    .workspace { display: grid; grid-template-columns: 1fr 370px; gap: 16px; align-items: start; }
+    @media (max-width: 1120px) { .workspace { grid-template-columns: 1fr; } }
+
+    .panel {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; overflow: hidden;
+    }
+    .panel-header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border);
+      background: var(--surface-2);
+    }
+    .tabs { display: flex; gap: 6px; }
+    .tab {
+      padding: 6px 12px; border-radius: 5px; font-size: 13px; font-weight: 600;
+      cursor: pointer; color: var(--muted); background: transparent; border: 1px solid transparent;
+    }
+    .tab.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(217, 155, 38, 0.35); }
+
+    .filters { display: flex; gap: 8px; flex-wrap: wrap; }
+    select, input[type="number"], input[type="text"] {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 8px 10px; font-size: 13px; outline: none;
+      min-height: 36px; font-family: var(--sans);
+    }
+    input[type="number"] { font-family: var(--mono); }
+    select:focus, input:focus { border-color: var(--accent); }
+
+    /* Table */
+    .table-wrap { overflow-x: auto; max-height: 520px; overflow-y: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th {
+      position: sticky; top: 0; background: var(--surface-2);
+      text-align: left; padding: 10px 12px; font-size: 11px; font-weight: 600;
+      color: var(--muted); border-bottom: 1px solid var(--border);
+    }
+    td { padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    tr:hover td { background: rgba(255, 255, 255, 0.02); }
+
+    /* Configuration Studio */
+    .config-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .form-group { display: flex; flex-direction: column; gap: 5px; }
+    .form-group label { font-size: 12px; font-weight: 500; color: var(--muted); display: flex; justify-content: space-between; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+    .chip {
+      padding: 4px 9px; border-radius: 5px; font-size: 11px; font-family: var(--mono);
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); color: var(--accent); }
+    .check-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .check-item {
+      display: flex; align-items: center; gap: 8px; padding: 8px 10px; min-height: 40px;
+      border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+      font-size: 12px; cursor: pointer;
+    }
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+    }
+
+    /* Backtest */
+    .bt-body { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+    .bt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+    .bt-stat { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
+    .bt-stat .lbl { font-size: 11px; color: var(--muted); }
+    .bt-stat .val { font-size: 18px; font-weight: 600; margin-top: 4px; font-family: var(--mono); }
+
+    /* Logs */
+    .log-box {
+      background: #080A0F; font-family: var(--mono); font-size: 12px;
+      padding: 12px 16px; height: 220px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .log-line { white-space: pre-wrap; word-break: break-word; }
+    .log-INFO { color: #CBD5E1; }
+    .log-WARNING { color: var(--accent); }
+    .log-ERROR { color: var(--red); }
+
+    /* Toast */
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; z-index: 100;
+      padding: 10px 16px; border-radius: 6px; font-size: 13px; font-weight: 600;
+      background: var(--surface-2); border: 1px solid var(--accent); color: var(--text);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">QE</div>
+      <div>
+        <h1>QUANTITATIVE SIGNAL ENGINE</h1>
+        <p>Zuperior MT5 &amp; Binance Futures — Zero-Repaint Institutional Desk</p>
+      </div>
+    </div>
+
+    <div class="controls">
+      <span id="statusPill" class="status-pill stopped"><span class="dot"></span> <span id="statusText">STOPPED</span></span>
+      <span id="modePill" class="status-pill mono">PAPER</span>
+      <button id="btnStart" class="btn btn-start" onclick="startBot()">Start bot</button>
+      <button id="btnStop" class="btn btn-stop" onclick="stopBot()" disabled>Stop bot</button>
+      <button id="btnScan" class="btn btn-accent" onclick="runScan()">Scan markets</button>
+      <button class="btn" onclick="testTelegram()">Test Telegram</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- HAIRLINE DESK SUMMARY STRIP -->
+    <section class="summary-strip">
+      <div class="summary-cell">
+        <div class="summary-label">Account balance</div>
+        <div id="kpiEquity" class="summary-value mono">$10,000.00</div>
+        <div class="summary-sub">Dynamic sizing base</div>
+      </div>
+      <div class="summary-cell">
+        <div class="summary-label">Risk per trade</div>
+        <div id="kpiRisk" class="summary-value mono">1.0% ($100.00)</div>
+        <div id="kpiRR" class="summary-sub">Min R:R 1:2.5</div>
+      </div>
+      <div class="summary-cell">
+        <div class="summary-label">Signals logged</div>
+        <div id="kpiSignals" class="summary-value mono">0</div>
+        <div class="summary-sub">SQLite trades.db</div>
+      </div>
+      <div class="summary-cell">
+        <div class="summary-label">Active pairs</div>
+        <div id="kpiPairs" class="summary-value mono">4 / 4</div>
+        <div class="summary-sub">BTC, ETH, Gold, Nasdaq</div>
+      </div>
+      <div class="summary-cell">
+        <div class="summary-label">Telegram alerts</div>
+        <div id="kpiTelegram" class="summary-value mono">ENABLED</div>
+        <div id="kpiUptime" class="summary-sub">Uptime: 0s</div>
+      </div>
+    </section>
+
+    <!-- MARKET SURVEILLANCE -->
+    <section>
+      <div class="section-head">
+        <h2>Market surveillance &amp; regime classifier</h2>
+        <span>Confirmed 5m closed-bar evaluation</span>
+      </div>
+      <div id="marketGrid" class="market-grid"></div>
+    </section>
+
+    <!-- WORKSPACE SPLIT -->
+    <section class="workspace">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="tabs">
+            <button id="tabSignals" class="tab active" onclick="switchTab('signals')">Signals &amp; executions</button>
+            <button id="tabBacktest" class="tab" onclick="switchTab('backtest')">Walk-forward backtest</button>
+          </div>
+          <div id="signalFilters" class="filters">
+            <select id="filterSymbol" onchange="renderSignals()">
+              <option value="ALL">All assets</option>
+              <option value="BTCUSDT">Bitcoin (BTCUSD.pro)</option>
+              <option value="ETHUSDT">Ethereum (ETHUSD.pro)</option>
+              <option value="PAXGUSDT">Gold (XAUUSD.pro)</option>
+              <option value="USTEC">Nasdaq (USTEC.pro)</option>
+            </select>
+            <select id="filterDir" onchange="renderSignals()">
+              <option value="ALL">All directions</option>
+              <option value="BUY">BUY / LONG</option>
+              <option value="SELL">SELL / SHORT</option>
+            </select>
+            <button class="btn btn-sm" onclick="refreshSignals()">Refresh</button>
+          </div>
+        </div>
+
+        <div id="viewSignals" class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Asset / MT5</th>
+                <th>Action</th>
+                <th>Entry</th>
+                <th>Stop loss</th>
+                <th>TP 1 (R:R)</th>
+                <th>TP 2</th>
+                <th>Qty</th>
+                <th>Risk ($)</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="signalsBody">
+              <tr><td colspan="10" style="text-align:center;color:var(--muted);padding:28px;">Loading signal history...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="viewBacktest" class="bt-body" style="display:none;">
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+            <select id="btSymbol">
+              <option value="BTCUSDT">Bitcoin (BTCUSDT / BTCUSD.pro)</option>
+              <option value="ETHUSDT">Ethereum (ETHUSDT / ETHUSD.pro)</option>
+              <option value="PAXGUSDT">Gold (PAXGUSDT / XAUUSD.pro)</option>
+              <option value="USTEC">Nasdaq (USTEC / USTEC.pro)</option>
+            </select>
+            <select id="btDays">
+              <option value="7">7 days</option>
+              <option value="14" selected>14 days</option>
+              <option value="30">30 days</option>
+            </select>
+            <button id="btnRunBt" class="btn btn-accent" onclick="runBacktest()">Run backtest</button>
+          </div>
+          <div id="btResults" class="bt-grid">
+            <div style="color:var(--muted);font-size:13px;">Select an asset and run a walk-forward simulation using your configured account balance.</div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="panel">
+        <div class="panel-header">
+          <strong style="font-size:13px;">Configuration studio</strong>
+          <span class="mono" style="font-size:11px;color:var(--accent);">LIVE SYNC</span>
+        </div>
+        <div class="config-body">
+          <div class="form-group">
+            <label><span>Account balance (USD)</span> <span class="mono" style="color:var(--accent);">Sizes signals</span></label>
+            <input id="cfgEquity" type="number" step="100" min="10" value="10000" />
+            <div class="preset-row">
+              <span class="chip" onclick="setEquity(1000)">$1k</span>
+              <span class="chip" onclick="setEquity(5000)">$5k</span>
+              <span class="chip" onclick="setEquity(10000)">$10k</span>
+              <span class="chip" onclick="setEquity(25000)">$25k</span>
+              <span class="chip" onclick="setEquity(50000)">$50k</span>
+              <span class="chip" onclick="setEquity(100000)">$100k</span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label>Risk % / trade</label>
+              <input id="cfgRiskPct" type="number" step="0.1" min="0.05" max="10" value="1.0" />
+            </div>
+            <div class="form-group">
+              <label>Max risk cap ($)</label>
+              <input id="cfgMaxRisk" type="number" step="50" min="10" value="500" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label>Min R:R ratio</label>
+              <input id="cfgMinRR" type="number" step="0.1" min="1.0" max="10" value="2.5" />
+            </div>
+            <div class="form-group">
+              <label>TP1 / TP2 R:R</label>
+              <div style="display:flex;gap:6px;">
+                <input id="cfgTP1" type="number" step="0.1" min="1.0" value="2.5" style="width:50%;" />
+                <input id="cfgTP2" type="number" step="0.1" min="1.5" value="4.0" style="width:50%;" />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label>Max daily DD (%)</label>
+              <input id="cfgMaxDD" type="number" step="0.5" min="0.5" max="25" value="3.0" />
+            </div>
+            <div class="form-group">
+              <label>Max positions</label>
+              <input id="cfgMaxPos" type="number" step="1" min="1" max="20" value="3" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Execution mode</label>
+            <select id="cfgEnv">
+              <option value="PAPER">PAPER (Simulated execution + live signals)</option>
+              <option value="LIVE">LIVE (Real order routing)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label>Active assets</label>
+            <div class="check-grid">
+              <label class="check-item"><input type="checkbox" class="sym-chk" value="BTCUSDT" checked /> Bitcoin (BTC)</label>
+              <label class="check-item"><input type="checkbox" class="sym-chk" value="ETHUSDT" checked /> Ethereum (ETH)</label>
+              <label class="check-item"><input type="checkbox" class="sym-chk" value="PAXGUSDT" checked /> Gold (XAU)</label>
+              <label class="check-item"><input type="checkbox" class="sym-chk" value="USTEC" checked /> Nasdaq (USTEC)</label>
+            </div>
+          </div>
+
+          <div class="toggle-row">
+            <span style="font-size:12px;font-weight:600;">Telegram signal alerts</span>
+            <input id="cfgTelegram" type="checkbox" checked style="width:18px;height:18px;accent-color:var(--accent);" />
+          </div>
+
+          <button class="btn btn-accent" style="width:100%;" onclick="saveConfig()">
+            Save &amp; apply
+          </button>
+          <button class="btn" style="width:100%;" onclick="sendSampleAlert()">
+            Send sample signal (current balance)
+          </button>
+        </div>
+      </aside>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <strong style="font-size:12px;">Engine telemetry console</strong>
+        <button class="btn btn-sm" onclick="clearLogs()">Clear</button>
+      </div>
+      <div id="logBox" class="log-box"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let allSignals = [];
+    let marketsMap = {};
+    let ws = null;
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.borderColor = isError ? 'var(--red)' : 'var(--accent)';
+      el.style.display = 'block';
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3500);
+    }
+
+    function setEquity(val) {
+      document.getElementById('cfgEquity').value = val;
+    }
+
+    function switchTab(tab) {
+      const isSig = tab === 'signals';
+      document.getElementById('tabSignals').classList.toggle('active', isSig);
+      document.getElementById('tabBacktest').classList.toggle('active', !isSig);
+      document.getElementById('viewSignals').style.display = isSig ? 'block' : 'none';
+      document.getElementById('signalFilters').style.display = isSig ? 'flex' : 'none';
+      document.getElementById('viewBacktest').style.display = isSig ? 'none' : 'flex';
+    }
+
+    function updateStatusUI(st) {
+      const pill = document.getElementById('statusPill');
+      const txt = document.getElementById('statusText');
+      const btnStart = document.getElementById('btnStart');
+      const btnStop = document.getElementById('btnStop');
+
+      if (st.running) {
+        pill.className = 'status-pill running';
+        txt.textContent = 'RUNNING';
+        btnStart.disabled = true;
+        btnStop.disabled = false;
+      } else {
+        pill.className = 'status-pill stopped';
+        txt.textContent = 'STOPPED';
+        btnStart.disabled = false;
+        btnStop.disabled = true;
+      }
+
+      document.getElementById('modePill').textContent = st.execution_env;
+      document.getElementById('kpiEquity').textContent = '$' + Number(st.account_equity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      document.getElementById('kpiRisk').textContent = `${st.risk_percent}% ($${Number(st.risk_dollar).toFixed(2)})`;
+      document.getElementById('kpiPairs').textContent = `${st.active_symbols.length} / 4`;
+      document.getElementById('kpiTelegram').textContent = st.enable_telegram ? 'ENABLED' : 'DISABLED';
+      document.getElementById('kpiTelegram').style.color = st.enable_telegram ? 'var(--green)' : 'var(--muted)';
+      document.getElementById('kpiUptime').textContent = `Uptime: ${st.uptime_seconds}s`;
+    }
+
+    function populateConfigUI(cfg) {
+      document.getElementById('cfgEquity').value = cfg.account_equity;
+      document.getElementById('cfgRiskPct').value = cfg.risk_percent;
+      document.getElementById('cfgMaxRisk').value = cfg.max_risk_usd;
+      document.getElementById('cfgMinRR').value = cfg.min_rr_ratio;
+      document.getElementById('cfgTP1').value = cfg.tp1_rr_ratio;
+      document.getElementById('cfgTP2').value = cfg.tp2_rr_ratio;
+      document.getElementById('cfgMaxDD').value = cfg.max_daily_drawdown_percent;
+      document.getElementById('cfgMaxPos').value = cfg.max_open_positions;
+      document.getElementById('cfgEnv').value = cfg.execution_env;
+      document.getElementById('cfgTelegram').checked = !!cfg.enable_telegram;
+      document.getElementById('kpiRR').textContent = `Min R:R 1:${cfg.min_rr_ratio}`;
+
+      const activeSet = new Set(cfg.active_symbols || []);
+      document.querySelectorAll('.sym-chk').forEach(chk => {
+        chk.checked = activeSet.has(chk.value);
+      });
+    }
+
+    function renderMarkets(list) {
+      if (Array.isArray(list)) {
+        list.forEach(m => { marketsMap[m.symbol] = m; });
+      }
+      const grid = document.getElementById('marketGrid');
+      const cards = Object.values(marketsMap);
+      if (!cards.length) {
+        grid.innerHTML = '<div class="market-card" style="color:var(--muted);">Waiting for market feed.</div>';
+        return;
+      }
+      grid.innerHTML = cards.map(m => {
+        let badgeCls = 'badge-chop';
+        if (m.regime === 'TRENDING_BULL') badgeCls = 'badge-bull';
+        else if (m.regime === 'TRENDING_BEAR') badgeCls = 'badge-bear';
+        else if (m.regime === 'MEAN_REVERTING') badgeCls = 'badge-range';
+
+        const priceFmt = m.price > 0 ? '$' + Number(m.price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--';
+        return `
+          <div class="market-card">
+            <div class="market-head">
+              <div>
+                <div class="market-name">${m.asset_name}</div>
+                <div class="market-mt5">${m.primary_mt5} (${m.symbol})</div>
+              </div>
+              <span class="badge ${badgeCls}">${m.regime}</span>
+            </div>
+            <div class="market-price mono">${priceFmt}</div>
+            <div class="market-meta mono">
+              <span>ADX ${Number(m.adx || 0).toFixed(1)}</span>
+              <span>Spread ${Number(m.spread_bps || 0).toFixed(1)} bps</span>
+            </div>
+            <div class="market-reason" title="${m.reason || ''}">${m.reason || ''}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderSignals() {
+      const symFilter = document.getElementById('filterSymbol').value;
+      const dirFilter = document.getElementById('filterDir').value;
+      const filtered = allSignals.filter(s => {
+        if (symFilter !== 'ALL' && s.symbol !== symFilter) return false;
+        if (dirFilter !== 'ALL' && s.direction !== dirFilter) return false;
+        return true;
+      });
+
+      document.getElementById('kpiSignals').textContent = allSignals.length;
+      const body = document.getElementById('signalsBody');
+      if (!filtered.length) {
+        body.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:28px;">No signals match current filters.</td></tr>';
+        return;
+      }
+
+      body.innerHTML = filtered.map(s => {
+        const isBuy = s.direction === 'BUY';
+        const dirBadge = isBuy ? '<span class="badge badge-bull">BUY</span>' : '<span class="badge badge-bear">SELL</span>';
+        const ts = String(s.timestamp || '').replace('T', ' ').slice(0, 19);
+        return `
+          <tr>
+            <td class="mono" style="color:var(--muted);font-size:12px;">${ts}</td>
+            <td><strong>${s.asset_name || s.symbol}</strong> <span class="mono" style="color:var(--accent);font-size:11px;">${s.primary_mt5 || ''}</span></td>
+            <td>${dirBadge}</td>
+            <td class="mono">$${Number(s.entry_price).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+            <td class="mono" style="color:var(--red);">$${Number(s.stop_loss).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+            <td class="mono" style="color:var(--green);">$${Number(s.take_profit_1).toLocaleString('en-US', { minimumFractionDigits: 2 })} <small>(1:${s.risk_reward_ratio || 2.5})</small></td>
+            <td class="mono">$${Number(s.take_profit_2).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+            <td class="mono">${s.quantity}</td>
+            <td class="mono">$${Number(s.dollar_risk).toFixed(2)}</td>
+            <td><span class="badge badge-range">${s.order_status}</span></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function appendLog(entry) {
+      const box = document.getElementById('logBox');
+      const div = document.createElement('div');
+      div.className = `log-line log-${entry.level || 'INFO'}`;
+      div.textContent = entry.message;
+      box.appendChild(div);
+      while (box.children.length > 200) box.removeChild(box.firstChild);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function clearLogs() {
+      document.getElementById('logBox').innerHTML = '';
+    }
+
+    async function api(url, method = 'GET', body = null) {
+      const opts = { method, headers: { 'Content-Type': 'application/json' } };
+      if (body !== null) opts.body = JSON.stringify(body);
+      const res = await fetch(url, opts);
+      return await res.json();
+    }
+
+    async function startBot() {
+      const res = await api('/api/bot/start', 'POST');
+      updateStatusUI(res);
+      showToast('Bot started in ' + res.execution_env + ' mode');
+    }
+
+    async function stopBot() {
+      const res = await api('/api/bot/stop', 'POST');
+      updateStatusUI(res);
+      showToast('Bot stopped');
+    }
+
+    async function runScan() {
+      const btn = document.getElementById('btnScan');
+      btn.disabled = true;
+      btn.textContent = 'Scanning...';
+      try {
+        const res = await api('/api/scan', 'POST');
+        if (res.markets) renderMarkets(res.markets);
+        await refreshSignals();
+        showToast('Closed-bar market scan complete');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Scan markets';
+      }
+    }
+
+    async function saveConfig() {
+      const active_symbols = Array.from(document.querySelectorAll('.sym-chk:checked')).map(c => c.value);
+      const payload = {
+        account_equity: parseFloat(document.getElementById('cfgEquity').value),
+        risk_percent: parseFloat(document.getElementById('cfgRiskPct').value),
+        max_risk_usd: parseFloat(document.getElementById('cfgMaxRisk').value),
+        min_rr_ratio: parseFloat(document.getElementById('cfgMinRR').value),
+        tp1_rr_ratio: parseFloat(document.getElementById('cfgTP1').value),
+        tp2_rr_ratio: parseFloat(document.getElementById('cfgTP2').value),
+        max_daily_drawdown_percent: parseFloat(document.getElementById('cfgMaxDD').value),
+        max_open_positions: parseInt(document.getElementById('cfgMaxPos').value, 10),
+        execution_env: document.getElementById('cfgEnv').value,
+        enable_telegram: document.getElementById('cfgTelegram').checked,
+        active_symbols,
+      };
+      const res = await api('/api/config', 'POST', payload);
+      if (res.ok) {
+        populateConfigUI(res.config);
+        updateStatusUI(res.status);
+        showToast('Configuration saved and applied');
+      } else {
+        showToast(res.error || 'Failed to save configuration', true);
+      }
+    }
+
+    async function refreshSignals() {
+      const res = await api('/api/signals?limit=100');
+      allSignals = res.signals || [];
+      renderSignals();
+    }
+
+    async function testTelegram() {
+      const res = await api('/api/telegram/test', 'POST');
+      showToast(res.message || (res.ok ? 'Telegram test sent' : 'Telegram test failed'), !res.ok);
+    }
+
+    async function sendSampleAlert() {
+      const res = await api('/api/telegram/sample', 'POST');
+      showToast(res.message || 'Sample signal dispatched', !res.ok);
+    }
+
+    async function runBacktest() {
+      const btn = document.getElementById('btnRunBt');
+      const symbol = document.getElementById('btSymbol').value;
+      const days = parseInt(document.getElementById('btDays').value, 10);
+      btn.disabled = true;
+      btn.textContent = 'Running...';
+      try {
+        const res = await api('/api/backtest', 'POST', { symbol, days });
+        if (!res.ok) {
+          showToast(res.error || 'Backtest failed', true);
+          return;
+        }
+        const r = res.report;
+        const pnlColor = r.net_pnl >= 0 ? 'var(--green)' : 'var(--red)';
+        document.getElementById('btResults').innerHTML = `
+          <div class="bt-stat"><div class="lbl">Total trades</div><div class="val">${r.total_trades} (${r.winning_trades}W/${r.losing_trades}L)</div></div>
+          <div class="bt-stat"><div class="lbl">Win rate</div><div class="val" style="color:var(--accent);">${r.win_rate}%</div></div>
+          <div class="bt-stat"><div class="lbl">Profit factor</div><div class="val" style="color:var(--green);">${r.profit_factor}</div></div>
+          <div class="bt-stat"><div class="lbl">Net PnL</div><div class="val" style="color:${pnlColor};">$${Number(r.net_pnl).toLocaleString()}</div></div>
+          <div class="bt-stat"><div class="lbl">Ending equity</div><div class="val">$${Number(r.ending_equity).toLocaleString()}</div></div>
+          <div class="bt-stat"><div class="lbl">Max drawdown</div><div class="val" style="color:var(--red);">${r.max_drawdown_pct}%</div></div>
+          <div class="bt-stat"><div class="lbl">Expectancy</div><div class="val">${r.expectancy_r} R ($${r.expectancy_usd})</div></div>
+          <div class="bt-stat"><div class="lbl">Sharpe ratio</div><div class="val">${r.sharpe_ratio}</div></div>
+        `;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Run backtest';
+      }
+    }
+
+    function connectWS() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${location.host}/ws`);
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'init') {
+          updateStatusUI(msg.status);
+          populateConfigUI(msg.config);
+          renderMarkets(msg.markets);
+          allSignals = msg.signals || [];
+          renderSignals();
+          (msg.logs || []).forEach(appendLog);
+        } else if (msg.type === 'status') {
+          updateStatusUI(msg.data);
+        } else if (msg.type === 'config') {
+          populateConfigUI(msg.data);
+        } else if (msg.type === 'market') {
+          marketsMap[msg.data.symbol] = msg.data;
+          renderMarkets(null);
+        } else if (msg.type === 'signal') {
+          allSignals.unshift(msg.data);
+          renderSignals();
+          showToast(`New signal: ${msg.data.direction} ${msg.data.asset_name} @ $${msg.data.entry_price}`);
+        } else if (msg.type === 'log') {
+          appendLog(msg.data);
+        }
+      };
+      ws.onclose = () => {
+        setTimeout(connectWS, 3000);
+      };
+    }
+
+    connectWS();
+  </script>
+</body>
+</html>

@@ -19,6 +19,7 @@ logger = logging.getLogger("BinanceFeed")
 # Mapping of engine assets to live symbols
 FEED_SYMBOL_MAP = {
     "BITCOIN": "BTCUSDT",
+    "ETHEREUM": "ETHUSDT",
     "GOLD": "PAXGUSDT",       # PAX Gold on Binance tracks 1 troy oz of physical gold 1:1
     "NASDAQ": "NQ=F"          # Nasdaq 100 E-mini Futures
 }
@@ -83,7 +84,7 @@ class BinanceLiveFeed:
 
     def symbols_get(self, group=None):
         symbols = []
-        for name in ["XAUUSD.pro", "BTCUSD.pro", "USTEC.pro"]:
+        for name in ["XAUUSD.pro", "BTCUSD.pro", "ETHUSD.pro", "USTEC.pro"]:
             class S:
                 pass
             s = S()
@@ -125,6 +126,18 @@ class BinanceLiveFeed:
             obj.volume_max = 50.0
             obj.volume_step = 0.01
             obj.currency_base = "BTC"
+            obj.currency_profit = "USD"
+        elif "ETH" in symbol:
+            obj.point = 0.01
+            obj.digits = 2
+            obj.spread = 25
+            obj.trade_contract_size = 1.0
+            obj.trade_tick_value = 0.01
+            obj.trade_tick_size = 0.01
+            obj.volume_min = 0.01
+            obj.volume_max = 50.0
+            obj.volume_step = 0.01
+            obj.currency_base = "ETH"
             obj.currency_profit = "USD"
         else:  # Nasdaq / USTEC
             obj.point = 0.01
@@ -172,6 +185,16 @@ class BinanceLiveFeed:
         try:
             if "BTC" in symbol:
                 url = "https://api.binance.com/api/v3/ticker/bookTicker?symbol=BTCUSDT"
+                resp = self.session.get(url, timeout=4)
+                if resp.status_code == 200:
+                    d = resp.json()
+                    t.bid = float(d["bidPrice"])
+                    t.ask = float(d["askPrice"])
+                    t.last = t.bid
+                    return t
+
+            elif "ETH" in symbol:
+                url = "https://api.binance.com/api/v3/ticker/bookTicker?symbol=ETHUSDT"
                 resp = self.session.get(url, timeout=4)
                 if resp.status_code == 200:
                     d = resp.json()
@@ -236,6 +259,17 @@ class BinanceLiveFeed:
                         o, h, l, c = float(k[1]), float(k[2]), float(k[3]), float(k[4])
                         vol = int(k[8])  # Number of trades
                         spread = 1200    # points
+                        records.append((bar_ts, o, h, l, c, vol, spread, 0))
+
+            elif "ETH" in symbol:
+                url = f"https://api.binance.com/api/v3/klines?symbol=ETHUSDT&interval={binance_interval}&limit={limit}"
+                resp = self.session.get(url, timeout=6)
+                if resp.status_code == 200:
+                    for k in resp.json():
+                        bar_ts = int(k[0] // 1000)
+                        o, h, l, c = float(k[1]), float(k[2]), float(k[3]), float(k[4])
+                        vol = int(k[8])
+                        spread = 25
                         records.append((bar_ts, o, h, l, c, vol, spread, 0))
 
             elif "XAU" in symbol or "GOLD" in symbol:

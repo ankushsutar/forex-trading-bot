@@ -58,6 +58,10 @@ class MarketStreamManager:
         url = f"{self.rest_base_url}{endpoint}"
 
         for sym in self.symbols:
+            if sym not in {"BTCUSDT", "ETHUSDT", "PAXGUSDT"}:
+                self._warm_up_external_symbol(sym, count)
+                continue
+
             params = {
                 "symbol": sym,
                 "interval": self.timeframe,
@@ -88,6 +92,40 @@ class MarketStreamManager:
                     logger.info(f"Warmed up {len(df)} historical {self.timeframe} closed bars for {sym}")
             except Exception as e:
                 logger.warning(f"Could not warm up history for {sym}: {e}")
+
+    def _warm_up_external_symbol(self, sym: str, count: int = 150):
+        """Warm up non-Binance symbols (e.g. Nasdaq/USTEC) via index futures feed."""
+        try:
+            range_map = {"5m": "5d", "15m": "10d", "1h": "1mo"}
+            r_val = range_map.get(self.timeframe, "5d")
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/NQ=F?interval={self.timeframe}&range={r_val}"
+            headers = {"User-Agent": "Mozilla/5.0"}
+            resp = requests.get(url, headers=headers, timeout=5)
+            if resp.status_code == 200:
+                data = resp.json()["chart"]["result"][0]
+                ts_list = data["timestamp"]
+                quote = data["indicators"]["quote"][0]
+                records = []
+                for i in range(len(ts_list)):
+                    if quote.get("close", [None])[i] is not None:
+                        bar_time = pd.to_datetime(ts_list[i], unit='s', utc=True)
+                        records.append({
+                            'time': bar_time,
+                            'open': float(quote["open"][i]),
+                            'high': float(quote["high"][i]),
+                            'low': float(quote["low"][i]),
+                            'close': float(quote["close"][i]),
+                            'volume': float(quote.get("volume", [100])[i] or 100),
+                            'tick_volume': int(quote.get("volume", [100])[i] or 100),
+                            'spread': 10
+                        })
+                df = pd.DataFrame(records).set_index('time')
+                self.klines_buffer[sym] = df
+                if len(df) > 0:
+                    self.latest_prices[sym] = float(df['close'].iloc[-1])
+                logger.info(f"Warmed up {len(df)} historical {self.timeframe} closed bars for {sym}")
+        except Exception as e:
+            logger.debug(f"Could not warm up external feed for {sym}: {e}")
 
     def get_live_spread_bps(self, symbol: str) -> float:
         """
@@ -124,7 +162,8 @@ class MarketStreamManager:
     def build_stream_url(self) -> str:
         """Constructs multiplex stream URL for all registered symbols."""
         streams = []
-        for s in self.symbols:
+        binance_symbols = [s for s in self.symbols if s in {"BTCUSDT", "ETHUSDT", "PAXGUSDT"}]
+        for s in binance_symbols:
             s_lower = s.lower()
             streams.append(f"{s_lower}@kline_{self.timeframe}")
             if settings.trading_mode == TradingMode.USD_M_FUTURES:
@@ -134,6 +173,58 @@ class MarketStreamManager:
         if "/stream" in self.ws_base_url:
             return f"{self.ws_base_url}?streams={stream_path}"
         return f"{self.ws_base_url}/stream?streams={stream_path}"
+
+    async def _poll_external_symbols_loop(self):
+        """Polls external non-Binance symbols (e.g. USTEC / Nasdaq) on bar closes."""
+        external_syms = [s for s in self.symbols if s not in {"BTCUSDT", "ETHUSDT", "PAXGUSDT"}]
+        if not external_syms:
+            return
+
+        last_check_bar: Dict[str, int] = {}
+        while self._running:
+            try:
+                for sym in external_syms:
+                    if sym == "USTEC":
+                        url = "https://query1.finance.yahoo.com/v8/finance/chart/NQ=F?interval=5m&range=1d"
+                        headers = {"User-Agent": "Mozilla/5.0"}
+                        resp = requests.get(url, headers=headers, timeout=5)
+                        if resp.status_code == 200:
+                            data = resp.json()["chart"]["result"][0]
+                            ts_list = data.get("timestamp", [])
+                            quote = data.get("indicators", {}).get("quote", [{}])[0]
+                            if len(ts_list) >= 2:
+                                prev_idx = -2
+                                bar_ts = int(ts_list[prev_idx])
+                                if bar_ts != last_check_bar.get(sym):
+                                    last_check_bar[sym] = bar_ts
+                                    bar_time = pd.to_datetime(bar_ts, unit='s', utc=True)
+                                    c_val = quote.get("close", [])[prev_idx]
+                                    if c_val is not None:
+                                        new_row = pd.DataFrame([{
+                                            'open': float(quote["open"][prev_idx]),
+                                            'high': float(quote["high"][prev_idx]),
+                                            'low': float(quote["low"][prev_idx]),
+                                            'close': float(c_val),
+                                            'volume': float(quote.get("volume", [100])[prev_idx] or 100),
+                                            'tick_volume': int(quote.get("volume", [100])[prev_idx] or 100),
+                                            'spread': 10
+                                        }], index=[bar_time])
+                                        if sym in self.klines_buffer:
+                                            self.klines_buffer[sym] = pd.concat([self.klines_buffer[sym], new_row])
+                                            if len(self.klines_buffer[sym]) > 500:
+                                                self.klines_buffer[sym] = self.klines_buffer[sym].iloc[-500:]
+                                        else:
+                                            self.klines_buffer[sym] = new_row
+                                        self.latest_prices[sym] = float(new_row['close'].iloc[0])
+                                        logger.info(f"[{sym}] Confirmed CLOSED {self.timeframe} bar @ {new_row['close'].iloc[0]}")
+                                        for cb in self._on_closed_bar_callbacks:
+                                            try:
+                                                cb(sym, self.klines_buffer[sym])
+                                            except Exception as cb_err:
+                                                logger.error(f"Error in closed bar listener callback for {sym}: {cb_err}")
+            except Exception as e:
+                logger.debug(f"External poll loop: {e}")
+            await asyncio.sleep(25)
 
     async def _heartbeat_loop(self):
         """Emits periodic telemetry so users have continuous visibility of socket health and countdown to next closed bar."""
@@ -159,11 +250,13 @@ class MarketStreamManager:
         self._running = True
         backoff = 1
         heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+        external_task = asyncio.create_task(self._poll_external_symbols_loop())
 
         try:
             while self._running:
                 url = self.build_stream_url()
-                logger.info(f"Connecting to Binance WebSocket multiplex stream ({len(self.symbols)} pairs)...")
+                binance_count = len([s for s in self.symbols if s in {"BTCUSDT", "ETHUSDT", "PAXGUSDT"}])
+                logger.info(f"Connecting to Binance WebSocket multiplex stream ({binance_count} pairs)...")
                 try:
                     # ping_interval=None relies on automatic RFC 6455 pong replies to server pings,
                     # preventing spurious client-side timeouts and transport write contention.
@@ -185,6 +278,7 @@ class MarketStreamManager:
                     backoff = min(backoff * 2, 60)
         finally:
             heartbeat_task.cancel()
+            external_task.cancel()
 
     def stop(self):
         """Stops the market stream."""

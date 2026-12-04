@@ -5,7 +5,7 @@ Symbol-specific quantitative limits, leverage constraints, and regime thresholds
 """
 
 from dataclasses import dataclass
-from typing import Dict
+from typing import Dict, Any, List
 
 
 @dataclass(frozen=True)
@@ -56,21 +56,6 @@ SYMBOL_REGISTRY: Dict[str, SymbolConfig] = {
         default_step_size=0.01,
         default_min_notional=5.0
     ),
-    "SOLUSDT": SymbolConfig(
-        symbol="SOLUSDT",
-        base_asset="SOL",
-        quote_asset="USDT",
-        max_spread_bps=12.0,
-        max_funding_rate_bps=8.0,
-        leverage_cap=3,
-        is_isolated=True,
-        atr_stop_multiplier=1.8,
-        primary_tf="5m",
-        macro_tf="1h",
-        default_tick_size=0.01,
-        default_step_size=0.01,
-        default_min_notional=5.0
-    ),
     "PAXGUSDT": SymbolConfig(
         symbol="PAXGUSDT",
         base_asset="PAXG",
@@ -85,5 +70,53 @@ SYMBOL_REGISTRY: Dict[str, SymbolConfig] = {
         default_tick_size=0.01,
         default_step_size=0.0001,
         default_min_notional=5.0
+    ),
+    "USTEC": SymbolConfig(
+        symbol="USTEC",
+        base_asset="USTEC",
+        quote_asset="USD",
+        max_spread_bps=8.0,
+        max_funding_rate_bps=5.0,
+        leverage_cap=10,
+        is_isolated=True,
+        atr_stop_multiplier=1.5,
+        primary_tf="5m",
+        macro_tf="1h",
+        default_tick_size=0.01,
+        default_step_size=0.01,
+        default_min_notional=5.0
     )
+}
+
+
+# Direct mapping of engine symbols to Zuperior MT5 broker symbols & descriptions
+SYMBOL_BROKER_MAP: Dict[str, Dict[str, Any]] = {
+    "BTCUSDT": {
+        "asset_name": "Bitcoin",
+        "mt5_symbols": ["BTCUSD", "BTCUSD.pro"],
+        "primary_mt5": "BTCUSD.pro",
+        "display_name": "Bitcoin (BTCUSD / BTCUSD.pro)",
+        "feed_symbol": "BTCUSDT"
+    },
+    "ETHUSDT": {
+        "asset_name": "Ethereum",
+        "mt5_symbols": ["ETHUSD", "ETHUSD.pro"],
+        "primary_mt5": "ETHUSD.pro",
+        "display_name": "Ethereum (ETHUSD / ETHUSD.pro)",
+        "feed_symbol": "ETHUSDT"
+    },
+    "PAXGUSDT": {
+        "asset_name": "Gold",
+        "mt5_symbols": ["XAUUSD", "XAUUSD.pro", "GOLD"],
+        "primary_mt5": "XAUUSD.pro",
+        "display_name": "Gold (XAUUSD / XAUUSD.pro / GOLD)",
+        "feed_symbol": "PAXGUSDT"
+    },
+    "USTEC": {
+        "asset_name": "Nasdaq 100",
+        "mt5_symbols": ["USTEC", "USTEC.pro", "NAS100"],
+        "primary_mt5": "USTEC.pro",
+        "display_name": "Nasdaq 100 (USTEC / USTEC.pro / NAS100)",
+        "feed_symbol": "USTEC"
+    }
 }
