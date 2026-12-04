@@ -129,6 +129,40 @@ export default function App() {
     showToast(res.message || 'Sample signal dispatched', !res.ok);
   }
 
+  async function handleOpenZuperior() {
+    const res = await apiFetch('/api/zuperior/open', 'POST');
+    showToast(
+      res.ok
+        ? res.logged_in
+          ? 'Zuperior terminal is open and logged in'
+          : 'Zuperior browser opened — please log in interactively'
+        : res.error || 'Start zuperior-bridge/bridge.js first',
+      !res.ok
+    );
+  }
+
+  async function handleCheckZuperior() {
+    const res = await apiFetch('/api/zuperior/health');
+    showToast(
+      res.ok
+        ? res.logged_in
+          ? 'Zuperior bridge connected & logged in'
+          : 'Zuperior bridge running (waiting for login)'
+        : res.error || 'Zuperior bridge offline',
+      !res.ok
+    );
+  }
+
+  async function handleTestZuperior() {
+    const res = await apiFetch('/api/zuperior/test', 'POST');
+    if (res.ok) {
+      const f = res.fields_filled || {};
+      showToast(`Dry-run OK: Vol=${f.volume}, SL=${f.stop_loss}, TP=${f.take_profit}. Screenshot saved.`);
+    } else {
+      showToast(res.error || 'Zuperior ticket test failed', true);
+    }
+  }
+
   async function handleRefreshSignals() {
     const res = await apiFetch('/api/signals?limit=100');
     setSignals(res.signals || []);
@@ -160,55 +194,64 @@ export default function App() {
         <MarketGrid markets={markets} />
 
         <section className="workspace">
-          <div className="panel">
-            <div className="panel-header">
-              <div className="tabs">
-                <button
-                  className={`tab ${activeTab === 'signals' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('signals')}
-                >
-                  Signals &amp; executions
-                </button>
-                <button
-                  className={`tab ${activeTab === 'backtest' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('backtest')}
-                >
-                  Walk-forward backtest
-                </button>
-              </div>
-
-              {activeTab === 'signals' && (
-                <div className="filters">
-                  <select value={symFilter} onChange={(e) => setSymFilter(e.target.value)}>
-                    <option value="ALL">All assets</option>
-                    <option value="BTCUSDT">Bitcoin (BTCUSD.pro)</option>
-                    <option value="ETHUSDT">Ethereum (ETHUSD.pro)</option>
-                    <option value="PAXGUSDT">Gold (XAUUSD.pro)</option>
-                    <option value="USTEC">Nasdaq (USTEC.pro)</option>
-                  </select>
-                  <select value={dirFilter} onChange={(e) => setDirFilter(e.target.value)}>
-                    <option value="ALL">All directions</option>
-                    <option value="BUY">BUY / LONG</option>
-                    <option value="SELL">SELL / SHORT</option>
-                  </select>
-                  <button className="btn btn-sm" onClick={handleRefreshSignals}>
-                    Refresh
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', minWidth: 0 }}>
+            <div className="panel">
+              <div className="panel-header">
+                <div className="tabs">
+                  <button
+                    className={`tab ${activeTab === 'signals' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('signals')}
+                  >
+                    Signals &amp; executions
+                  </button>
+                  <button
+                    className={`tab ${activeTab === 'backtest' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('backtest')}
+                  >
+                    Walk-forward backtest
                   </button>
                 </div>
+
+                {activeTab === 'signals' && (
+                  <div className="filters">
+                    <select value={symFilter} onChange={(e) => setSymFilter(e.target.value)}>
+                      <option value="ALL">All assets</option>
+                      <option value="BTCUSDT">Bitcoin (BTCUSDm)</option>
+                      <option value="ETHUSDT">Ethereum (ETHUSDm)</option>
+                      <option value="PAXGUSDT">Gold (XAUUSDm)</option>
+                      <option value="USTEC">Nasdaq (USTECm)</option>
+                    </select>
+                    <select value={dirFilter} onChange={(e) => setDirFilter(e.target.value)}>
+                      <option value="ALL">All directions</option>
+                      <option value="BUY">BUY / LONG</option>
+                      <option value="SELL">SELL / SHORT</option>
+                    </select>
+                    <button className="btn btn-sm" onClick={handleRefreshSignals}>
+                      Refresh
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {activeTab === 'signals' ? (
+                <SignalsTable signals={signals} symFilter={symFilter} dirFilter={dirFilter} onCopyToast={showToast} />
+              ) : (
+                <BacktestPanel onRunBacktest={handleRunBacktest} />
               )}
             </div>
 
-            {activeTab === 'signals' ? (
-              <SignalsTable signals={signals} symFilter={symFilter} dirFilter={dirFilter} onCopyToast={showToast} />
-            ) : (
-              <BacktestPanel onRunBacktest={handleRunBacktest} />
-            )}
+            <TelemetryConsole logs={logs} onClear={() => setLogs([])} />
           </div>
 
-          <ConfigStudio config={config} onSave={handleSaveConfig} onSendSample={handleSendSample} />
+          <ConfigStudio
+            config={config}
+            onSave={handleSaveConfig}
+            onSendSample={handleSendSample}
+            onOpenZuperior={handleOpenZuperior}
+            onCheckZuperior={handleCheckZuperior}
+            onTestZuperior={handleTestZuperior}
+          />
         </section>
-
-        <TelemetryConsole logs={logs} onClear={() => setLogs([])} />
       </main>
 
       {toast && (

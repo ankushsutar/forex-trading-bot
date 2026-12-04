@@ -96,6 +96,21 @@ def create_app(controller: Optional[BotController] = None) -> web.Application:
         res = await loop.run_in_executor(None, ctrl.send_sample_alert)
         return web.json_response({"ok": res["success"], "message": res["message"]})
 
+    async def zuperior_health_handler(request: web.Request) -> web.Response:
+        loop = asyncio.get_running_loop()
+        res = await loop.run_in_executor(None, ctrl.zuperior_bridge.health)
+        return web.json_response(res)
+
+    async def zuperior_open_handler(request: web.Request) -> web.Response:
+        loop = asyncio.get_running_loop()
+        res = await loop.run_in_executor(None, ctrl.zuperior_bridge.open_terminal)
+        return web.json_response(res)
+
+    async def zuperior_test_handler(request: web.Request) -> web.Response:
+        loop = asyncio.get_running_loop()
+        res = await loop.run_in_executor(None, ctrl.zuperior_bridge.test_ticket)
+        return web.json_response(res)
+
     async def ws_handler(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse()
         await ws.prepare(request)
@@ -137,6 +152,9 @@ def create_app(controller: Optional[BotController] = None) -> web.Application:
     app.router.add_post("/api/backtest", backtest_handler)
     app.router.add_post("/api/telegram/test", telegram_test_handler)
     app.router.add_post("/api/telegram/sample", telegram_sample_handler)
+    app.router.add_get("/api/zuperior/health", zuperior_health_handler)
+    app.router.add_post("/api/zuperior/open", zuperior_open_handler)
+    app.router.add_post("/api/zuperior/test", zuperior_test_handler)
     app.router.add_get("/ws", ws_handler)
 
     assets_dir = os.path.join(REACT_DIST_DIR, "assets")

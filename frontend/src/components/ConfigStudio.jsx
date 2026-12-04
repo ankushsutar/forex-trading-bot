@@ -8,7 +8,7 @@ const ASSET_OPTIONS = [
   { value: 'USTEC', label: 'Nasdaq (USTEC)' },
 ];
 
-export default function ConfigStudio({ config, onSave, onSendSample }) {
+export default function ConfigStudio({ config, onSave, onSendSample, onOpenZuperior, onCheckZuperior, onTestZuperior }) {
   const [form, setForm] = useState({
     account_equity: 10000,
     risk_percent: 1.0,
@@ -20,6 +20,9 @@ export default function ConfigStudio({ config, onSave, onSendSample }) {
     max_open_positions: 3,
     execution_env: 'PAPER',
     enable_telegram: true,
+    enable_zuperior_bridge: false,
+    zuperior_dry_run: true,
+    zuperior_terminal_url: 'https://trade.zuperior.com/terminal?accountId=20315234',
     active_symbols: ['BTCUSDT', 'ETHUSDT', 'PAXGUSDT', 'USTEC'],
   });
 
@@ -36,6 +39,9 @@ export default function ConfigStudio({ config, onSave, onSendSample }) {
         max_open_positions: config.max_open_positions ?? 3,
         execution_env: config.execution_env ?? 'PAPER',
         enable_telegram: !!config.enable_telegram,
+        enable_zuperior_bridge: !!config.enable_zuperior_bridge,
+        zuperior_dry_run: config.zuperior_dry_run !== undefined ? !!config.zuperior_dry_run : true,
+        zuperior_terminal_url: config.zuperior_terminal_url || 'https://trade.zuperior.com/terminal?accountId=20315234',
         active_symbols: config.active_symbols || ['BTCUSDT', 'ETHUSDT', 'PAXGUSDT', 'USTEC'],
       });
     }
@@ -199,6 +205,47 @@ export default function ConfigStudio({ config, onSave, onSendSample }) {
             style={{ width: '18px', height: '18px', accentColor: 'var(--accent)' }}
           />
         </div>
+
+        <div className="toggle-row">
+          <span style={{ fontSize: '12px', fontWeight: 600 }}>Auto-trade Zuperior Web</span>
+          <input
+            type="checkbox"
+            checked={form.enable_zuperior_bridge}
+            onChange={(e) => setForm({ ...form, enable_zuperior_bridge: e.target.checked })}
+            style={{ width: '18px', height: '18px', accentColor: 'var(--green)' }}
+          />
+        </div>
+
+        <div className="toggle-row">
+          <span style={{ fontSize: '12px', fontWeight: 600 }}>Zuperior dry-run (fill only)</span>
+          <input
+            type="checkbox"
+            checked={form.zuperior_dry_run}
+            onChange={(e) => setForm({ ...form, zuperior_dry_run: e.target.checked })}
+            style={{ width: '18px', height: '18px', accentColor: 'var(--accent)' }}
+          />
+        </div>
+
+        <div className="form-group">
+          <label>Zuperior terminal URL</label>
+          <input
+            type="text"
+            value={form.zuperior_terminal_url}
+            onChange={(e) => setForm({ ...form, zuperior_terminal_url: e.target.value })}
+          />
+        </div>
+
+        <div className="form-row">
+          <button className="btn btn-sm" onClick={onOpenZuperior}>
+            Open Zuperior browser
+          </button>
+          <button className="btn btn-sm" onClick={onCheckZuperior}>
+            Check bridge
+          </button>
+        </div>
+        <button className="btn btn-sm" style={{ width: '100%' }} onClick={onTestZuperior}>
+          Test Zuperior ticket (dry-run 0.01 lot)
+        </button>
 
         <button className="btn btn-accent" style={{ width: '100%' }} onClick={() => onSave(form)}>
           Save &amp; apply

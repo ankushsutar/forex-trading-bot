@@ -30,6 +30,7 @@ from core.regime_filter import RegimeFilter
 from core.risk_manager import RiskManager, SizingResult
 from core.signal_engine import SignalEngine, SignalEvent
 from execution.binance_router import BinanceOrderRouter
+from execution.zuperior_bridge_client import ZuperiorBridgeClient
 from notifier import TradeNotifier
 
 logger = logging.getLogger("BotController")
@@ -73,6 +74,8 @@ class BotController:
         self.risk_manager = RiskManager(metadata=self.metadata)
         self.router = BinanceOrderRouter()
         self.notifier = TradeNotifier()
+        self.enable_zuperior_bridge: bool = False
+        self.zuperior_bridge = ZuperiorBridgeClient(dry_run=True)
 
         self.account_equity: float = 10000.0
         self.active_symbols: List[str] = list(SYMBOL_REGISTRY.keys())
@@ -145,6 +148,9 @@ class BotController:
             "max_open_positions": settings.max_open_positions,
             "execution_env": settings.execution_env.value,
             "enable_telegram": self.notifier.enable_telegram,
+            "enable_zuperior_bridge": self.enable_zuperior_bridge,
+            "zuperior_dry_run": self.zuperior_bridge.dry_run,
+            "zuperior_terminal_url": self.zuperior_bridge.terminal_url,
             "active_symbols": list(self.active_symbols),
             "available_symbols": [
                 {
@@ -217,6 +223,15 @@ class BotController:
             settings.enable_telegram = enabled
             self.notifier.enable_telegram = enabled
 
+        if "enable_zuperior_bridge" in data:
+            self.enable_zuperior_bridge = bool(data["enable_zuperior_bridge"])
+
+        if "zuperior_dry_run" in data:
+            self.zuperior_bridge.dry_run = bool(data["zuperior_dry_run"])
+
+        if "zuperior_terminal_url" in data and str(data["zuperior_terminal_url"]).strip():
+            self.zuperior_bridge.terminal_url = str(data["zuperior_terminal_url"]).strip()
+
         if "active_symbols" in data and isinstance(data["active_symbols"], list):
             valid_syms = [s for s in data["active_symbols"] if s in SYMBOL_REGISTRY]
             if not valid_syms:
@@ -248,6 +263,9 @@ class BotController:
                 "max_open_positions": settings.max_open_positions,
                 "execution_env": settings.execution_env.value,
                 "enable_telegram": self.notifier.enable_telegram,
+                "enable_zuperior_bridge": self.enable_zuperior_bridge,
+                "zuperior_dry_run": self.zuperior_bridge.dry_run,
+                "zuperior_terminal_url": self.zuperior_bridge.terminal_url,
                 "active_symbols": self.active_symbols,
             }
             with open(UI_CONFIG_PATH, "w", encoding="utf-8") as f:
@@ -401,6 +419,8 @@ class BotController:
                     )
                     self.router.execute_bracket(sizing, int(signal.bar_time.timestamp()))
                     self.notifier.notify_binance(signal, sizing, self.account_equity)
+                    if self.enable_zuperior_bridge:
+                        self.zuperior_bridge.place_order(signal, sizing)
 
                 sig_payload = {
                     "timestamp": datetime.now(timezone.utc).isoformat(),

@@ -1,6 +1,6 @@
 {
-  "account_equity": 25000.0,
-  "risk_percent": 2.0,
+  "account_equity": 10000.0,
+  "risk_percent": 1.0,
   "max_risk_usd": 1000.0,
   "min_rr_ratio": 2.5,
   "tp1_rr_ratio": 2.5,
@@ -8,7 +8,10 @@
   "max_daily_drawdown_percent": 3.0,
   "max_open_positions": 3,
   "execution_env": "PAPER",
-  "enable_telegram": false,
+  "enable_telegram": true,
+  "enable_zuperior_bridge": true,
+  "zuperior_dry_run": false,
+  "zuperior_terminal_url": "https://trade.zuperior.com/terminal?accountId=20315234",
   "active_symbols": [
     "BTCUSDT",
     "ETHUSDT",

@@ -3,11 +3,13 @@ import React, { useState } from 'react';
 export default function SignalsTable({ signals, symFilter, dirFilter, onCopyToast }) {
   const [selected, setSelected] = useState(null);
 
-  const filtered = (signals || []).filter((s) => {
-    if (symFilter !== 'ALL' && s.symbol !== symFilter) return false;
-    if (dirFilter !== 'ALL' && s.direction !== dirFilter) return false;
-    return true;
-  });
+  const filtered = (signals || [])
+    .filter((s) => {
+      if (symFilter !== 'ALL' && s.symbol !== symFilter) return false;
+      if (dirFilter !== 'ALL' && s.direction !== dirFilter) return false;
+      return true;
+    })
+    .slice(0, 8);
 
   function copyTicket(s, e) {
     e.stopPropagation();

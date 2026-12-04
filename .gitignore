@@ -30,3 +30,11 @@ Thumbs.db
 .pytest_cache/
 *.db
 data/*.csv
+data/ui_config.json
+data/zuperior_chrome_profile/
+data/zuperior_screenshots/
+
+# Node.js / React / Puppeteer Bridge
+node_modules/
+frontend/dist/
+npm-debug.log*

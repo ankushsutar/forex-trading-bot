@@ -98,3 +98,17 @@ class TestDashboardUI(AioHTTPTestCase):
             assert resp_stop.status == 200
             st_stop = await resp_stop.json()
             assert st_stop["running"] is False
+
+    async def test_zuperior_bridge_lot_sizing_and_endpoints(self):
+        from execution.zuperior_bridge_client import ZuperiorBridgeClient
+
+        # Gold: $100 risk / ($10 SL * 100 oz) = 0.10 lots
+        assert ZuperiorBridgeClient.calculate_mt5_lot_size("PAXGUSDT", 100.0, 2650.0, 2640.0) == 0.10
+        # BTC: $100 risk / ($1000 SL * 1.0 BTC) = 0.10 lots
+        assert ZuperiorBridgeClient.calculate_mt5_lot_size("BTCUSDT", 100.0, 60000.0, 59000.0) == 0.10
+
+        with patch.object(self.ctrl.zuperior_bridge, "health", return_value={"ok": True, "logged_in": False}):
+            resp = await self.client.request("GET", "/api/zuperior/health")
+            assert resp.status == 200
+            data = await resp.json()
+            assert data["ok"] is True

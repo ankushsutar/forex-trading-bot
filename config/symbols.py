@@ -93,30 +93,30 @@ SYMBOL_REGISTRY: Dict[str, SymbolConfig] = {
 SYMBOL_BROKER_MAP: Dict[str, Dict[str, Any]] = {
     "BTCUSDT": {
         "asset_name": "Bitcoin",
-        "mt5_symbols": ["BTCUSD", "BTCUSD.pro"],
-        "primary_mt5": "BTCUSD.pro",
-        "display_name": "Bitcoin (BTCUSD / BTCUSD.pro)",
+        "mt5_symbols": ["BTCUSDm", "BTCUSD.pro", "BTCUSD"],
+        "primary_mt5": "BTCUSDm",
+        "display_name": "Bitcoin (BTCUSDm / BTCUSD / BTCUSD.pro)",
         "feed_symbol": "BTCUSDT"
     },
     "ETHUSDT": {
         "asset_name": "Ethereum",
-        "mt5_symbols": ["ETHUSD", "ETHUSD.pro"],
-        "primary_mt5": "ETHUSD.pro",
-        "display_name": "Ethereum (ETHUSD / ETHUSD.pro)",
+        "mt5_symbols": ["ETHUSDm", "ETHUSD.pro", "ETHUSD"],
+        "primary_mt5": "ETHUSDm",
+        "display_name": "Ethereum (ETHUSDm / ETHUSD / ETHUSD.pro)",
         "feed_symbol": "ETHUSDT"
     },
     "PAXGUSDT": {
         "asset_name": "Gold",
-        "mt5_symbols": ["XAUUSD", "XAUUSD.pro", "GOLD"],
-        "primary_mt5": "XAUUSD.pro",
-        "display_name": "Gold (XAUUSD / XAUUSD.pro / GOLD)",
+        "mt5_symbols": ["XAUUSDm", "XAUUSD.pro", "XAUUSD", "GOLD"],
+        "primary_mt5": "XAUUSDm",
+        "display_name": "Gold (XAUUSDm / XAUUSD / XAUUSD.pro)",
         "feed_symbol": "PAXGUSDT"
     },
     "USTEC": {
         "asset_name": "Nasdaq 100",
-        "mt5_symbols": ["USTEC", "USTEC.pro", "NAS100"],
-        "primary_mt5": "USTEC.pro",
-        "display_name": "Nasdaq 100 (USTEC / USTEC.pro / NAS100)",
+        "mt5_symbols": ["USTECm", "USTEC.pro", "USTEC", "NAS100m", "NAS100"],
+        "primary_mt5": "USTECm",
+        "display_name": "Nasdaq 100 (USTECm / USTEC / NAS100)",
         "feed_symbol": "USTEC"
     }
 }

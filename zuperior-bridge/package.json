@@ -1,0 +1,13 @@
+{
+  "name": "zuperior-puppeteer-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Puppeteer browser bridge for Zuperior Web Terminal automated order placement",
+  "main": "bridge.js",
+  "scripts": {
+    "start": "node bridge.js"
+  },
+  "dependencies": {
+    "puppeteer-core": "^23.6.0"
+  }
+}

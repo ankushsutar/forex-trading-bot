@@ -7,6 +7,10 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      - ZUPERIOR_BRIDGE_URL=${ZUPERIOR_BRIDGE_URL:-http://host.docker.internal:8787}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/app/data
     expose:
@@ -23,3 +27,19 @@ services:
         condition: service_healthy
     ports:
       - "${FRONTEND_PORT:-3000}:80"
+
+  zuperior-bridge:
+    profiles: ["bridge"]
+    build:
+      context: ./zuperior-bridge
+      dockerfile: Dockerfile
+    container_name: quant-engine-zuperior-bridge
+    restart: unless-stopped
+    environment:
+      - DISPLAY=${DISPLAY:-:0}
+      - ZUPERIOR_BRIDGE_PORT=8787
+    volumes:
+      - ./data:/data
+      - /tmp/.X11-unix:/tmp/.X11-unix
+    ports:
+      - "8787:8787"
