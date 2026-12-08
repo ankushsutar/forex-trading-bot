@@ -104,8 +104,8 @@ class EventDrivenBacktester:
         min_bars = 60
 
         for i in range(min_bars, len(df_ltf)):
-            # Closed slice up to candle i (zero future leak, bounded to last 150 bars for optimal performance)
-            start_idx = max(0, i - 150)
+            # Closed slice up to candle i (zero future leak, 300 bars gives 100 M15 bars for Gold)
+            start_idx = max(0, i - 300)
             current_closed_slice = df_ltf.iloc[start_idx:i + 1]
             current_bar = df_ltf.iloc[i]
             bar_time = df_ltf.index[i]

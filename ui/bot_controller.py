@@ -572,8 +572,7 @@ class BotController:
 
         def _exec():
             validator = EventDrivenBacktester()
-            self.stream_manager.warm_up_history(count=min(days * 288, 1000))
-            df = self.stream_manager.klines_buffer.get(symbol)
+            df = self.stream_manager.fetch_historical_bars(symbol, days=days)
             if df is None or len(df) < 50:
                 from main import BinanceQuantitativeEngine
                 tmp_engine = BinanceQuantitativeEngine()

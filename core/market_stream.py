@@ -96,7 +96,7 @@ class MarketStreamManager:
     def _warm_up_external_symbol(self, sym: str, count: int = 150):
         """Warm up non-Binance symbols (e.g. Nasdaq/USTEC) via index futures feed."""
         try:
-            range_map = {"5m": "5d", "15m": "10d", "1h": "1mo"}
+            range_map = {"5m": "1mo" if count > 1000 else "5d", "15m": "1mo", "1h": "3mo"}
             r_val = range_map.get(self.timeframe, "5d")
             url = f"https://query1.finance.yahoo.com/v8/finance/chart/NQ=F?interval={self.timeframe}&range={r_val}"
             headers = {"User-Agent": "Mozilla/5.0"}
@@ -126,6 +126,70 @@ class MarketStreamManager:
                 logger.info(f"Warmed up {len(df)} historical {self.timeframe} closed bars for {sym}")
         except Exception as e:
             logger.debug(f"Could not warm up external feed for {sym}: {e}")
+
+    def fetch_historical_bars(self, symbol: str, days: int = 14) -> Optional[pd.DataFrame]:
+        """
+        Fetches up to `days` of 5m historical closed bars using paginated REST calls
+        (overcoming Binance's 1000-bar single-request cap).
+        """
+        if symbol not in {"BTCUSDT", "ETHUSDT", "PAXGUSDT"}:
+            self._warm_up_external_symbol(symbol, count=min(days * 288, 2000))
+            return self.klines_buffer.get(symbol)
+
+        endpoint = "/fapi/v1/klines" if settings.trading_mode == TradingMode.USD_M_FUTURES else "/api/v3/klines"
+        url = f"{self.rest_base_url}{endpoint}"
+        target_bars = days * 288
+        all_bars = []
+        end_time = None
+
+        try:
+            while len(all_bars) < target_bars:
+                limit = min(1000, target_bars - len(all_bars))
+                params: Dict[str, Any] = {
+                    "symbol": symbol,
+                    "interval": self.timeframe,
+                    "limit": limit,
+                }
+                if end_time is not None:
+                    params["endTime"] = end_time
+
+                resp = requests.get(url, params=params, timeout=6)
+                if resp.status_code != 200:
+                    break
+                batch = resp.json()
+                if not batch:
+                    break
+                raw_len = len(batch)
+                # Exclude latest potentially unclosed bar on first page
+                if end_time is None and raw_len > 1:
+                    batch = batch[:-1]
+                all_bars = batch + all_bars
+                end_time = int(batch[0][0]) - 1
+                if raw_len < limit:
+                    break
+
+            if not all_bars:
+                return None
+
+            records = []
+            for b in all_bars[-target_bars:]:
+                records.append({
+                    'time': pd.to_datetime(b[0], unit='ms', utc=True),
+                    'open': float(b[1]),
+                    'high': float(b[2]),
+                    'low': float(b[3]),
+                    'close': float(b[4]),
+                    'volume': float(b[5]),
+                    'tick_volume': int(b[8]),
+                    'spread': 10,
+                })
+            df = pd.DataFrame(records).set_index('time')
+            df = df[~df.index.duplicated(keep='last')].sort_index()
+            self.klines_buffer[symbol] = df
+            return df
+        except Exception as e:
+            logger.warning(f"Could not paginate historical bars for {symbol}: {e}")
+            return None
 
     def get_live_spread_bps(self, symbol: str) -> float:
         """

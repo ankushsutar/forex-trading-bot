@@ -198,7 +198,7 @@ class BinanceQuantitativeEngine:
         # Sync clock & warm up metadata
         self.router.sync_server_time()
         self.metadata.refresh()
-        self.stream_manager.warm_up_history(count=150)
+        self.stream_manager.warm_up_history(count=300)
 
         # Output initial market diagnostic snapshot table upon startup
         self.scan_once()
@@ -252,9 +252,8 @@ class BinanceQuantitativeEngine:
 
         validator = EventDrivenBacktester()
 
-        # Warm up data for backtest
-        self.stream_manager.warm_up_history(count=min(days * 288, 1000))
-        df = self.stream_manager.klines_buffer.get(symbol)
+        # Warm up paginated data for backtest
+        df = self.stream_manager.fetch_historical_bars(symbol, days=days)
         if df is None or len(df) < 50:
             logger.info(f"Loading high-fidelity walk-forward simulation dataset for {symbol} ({days} days)...")
             df = self._generate_backtest_dataset(symbol, days=days)

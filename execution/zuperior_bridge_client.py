@@ -18,9 +18,9 @@ logger = logging.getLogger("ZuperiorBridge")
 
 # Standard Zuperior MT5 contract sizes per 1.00 lot
 MT5_CONTRACT_SIZES: Dict[str, float] = {
-    "BTCUSDT": 1.0,     # 1 BTC per 1.00 lot
-    "ETHUSDT": 1.0,     # 1 ETH per 1.00 lot
-    "PAXGUSDT": 100.0,  # 100 troy oz Gold per 1.00 lot
+    "BTCUSDT": 1.0,     # 1 BTC per 1.00 lot (verified on Zuperior BTCUSDm)
+    "ETHUSDT": 10.0,    # 10 ETH per 1.00 lot (verified on Zuperior ETHUSDm)
+    "PAXGUSDT": 100.0,  # 100 troy oz Gold per 1.00 lot (verified on Zuperior XAUUSDm)
     "USTEC": 20.0,      # $20 per index point per 1.00 lot
 }
 
