@@ -322,7 +322,7 @@ class BotController:
         try:
             await loop.run_in_executor(None, self.router.sync_server_time)
             await loop.run_in_executor(None, self.metadata.refresh)
-            await loop.run_in_executor(None, self.stream_manager.warm_up_history, 150)
+            await loop.run_in_executor(None, self.stream_manager.warm_up_history, 300)
             await loop.run_in_executor(None, self._evaluate_all_snapshots)
             await self.stream_manager.start()
         except asyncio.CancelledError:
@@ -364,9 +364,11 @@ class BotController:
         mark = self.stream_manager.mark_prices.get(symbol, {})
         funding_rate = mark.get("funding_rate", 0.0001)
 
+        df_htf = self.stream_manager.get_htf_df(symbol)
         verdict = self.regime_filter.classify_regime(
             symbol=symbol,
             df_ltf=df_closed,
+            df_htf=df_htf,
             spread_bps=spread_bps,
             funding_rate=funding_rate,
         )
@@ -374,6 +376,7 @@ class BotController:
         signal = self.signal_engine.evaluate(
             symbol=symbol,
             df_ltf=df_closed,
+            df_htf=df_htf,
             spread_bps=spread_bps,
             funding_rate=funding_rate,
         )
@@ -481,7 +484,7 @@ class BotController:
 
     async def run_manual_scan(self) -> List[Dict[str, Any]]:
         loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, self.stream_manager.warm_up_history, 100)
+        await loop.run_in_executor(None, self.stream_manager.warm_up_history, 300)
         return await loop.run_in_executor(None, self._evaluate_all_snapshots)
 
     def get_markets(self) -> List[Dict[str, Any]]:

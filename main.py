@@ -126,8 +126,9 @@ class BinanceQuantitativeEngine:
             mark = self.stream_manager.mark_prices.get(sym, {})
             funding_rate = mark.get("funding_rate", 0.0001)
 
-            verdict = self.regime_filter.classify_regime(sym, df, spread_bps=spread_bps, funding_rate=funding_rate)
-            signal = self.signal_engine.evaluate(sym, df, spread_bps=spread_bps, funding_rate=funding_rate)
+            df_htf = self.stream_manager.get_htf_df(sym)
+            verdict = self.regime_filter.classify_regime(sym, df, df_htf=df_htf, spread_bps=spread_bps, funding_rate=funding_rate)
+            signal = self.signal_engine.evaluate(sym, df, df_htf=df_htf, spread_bps=spread_bps, funding_rate=funding_rate)
 
             price_str = f"${last_close:,.2f}"
             spread_str = f"{spread_bps:.1f} bps"
@@ -165,9 +166,11 @@ class BinanceQuantitativeEngine:
         mark = self.stream_manager.mark_prices.get(symbol, {})
         funding_rate = mark.get("funding_rate", 0.0001)
 
+        df_htf = self.stream_manager.get_htf_df(symbol)
         verdict = self.regime_filter.classify_regime(
             symbol=symbol,
             df_ltf=df_closed,
+            df_htf=df_htf,
             spread_bps=spread_bps,
             funding_rate=funding_rate
         )
@@ -175,6 +178,7 @@ class BinanceQuantitativeEngine:
         signal = self.signal_engine.evaluate(
             symbol=symbol,
             df_ltf=df_closed,
+            df_htf=df_htf,
             spread_bps=spread_bps,
             funding_rate=funding_rate
         )

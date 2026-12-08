@@ -103,6 +103,13 @@ class EventDrivenBacktester:
         active_trade: Optional[Dict[str, Any]] = None
         min_bars = 60
 
+        effective_htf = df_htf
+        if effective_htf is None and isinstance(df_ltf.index, pd.DatetimeIndex) and len(df_ltf) >= 240:
+            vol_col = 'volume' if 'volume' in df_ltf.columns else 'tick_volume'
+            effective_htf = df_ltf.resample('1h').agg({
+                'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', vol_col: 'sum'
+            }).dropna()
+
         for i in range(min_bars, len(df_ltf)):
             # Closed slice up to candle i (zero future leak, 300 bars gives 100 M15 bars for Gold)
             start_idx = max(0, i - 300)
@@ -127,7 +134,11 @@ class EventDrivenBacktester:
 
             # 2. Check for new signals if no position is active
             if active_trade is None:
-                htf_slice = df_htf[df_htf.index <= bar_time] if df_htf is not None else None
+                if effective_htf is not None:
+                    cutoff = bar_time.floor("1h") if hasattr(bar_time, "floor") else bar_time
+                    htf_slice = effective_htf[effective_htf.index < cutoff].iloc[-120:]
+                else:
+                    htf_slice = None
 
                 signal = self.signal_engine.evaluate(
                     symbol=symbol,

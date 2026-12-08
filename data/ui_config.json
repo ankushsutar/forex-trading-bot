@@ -7,7 +7,7 @@
   "tp2_rr_ratio": 3.5,
   "max_daily_drawdown_percent": 3.0,
   "max_open_positions": 3,
-  "execution_env": "PAPER",
+  "execution_env": "LIVE",
   "enable_telegram": true,
   "enable_zuperior_bridge": true,
   "zuperior_dry_run": false,

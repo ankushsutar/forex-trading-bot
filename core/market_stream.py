@@ -40,6 +40,7 @@ class MarketStreamManager:
         self.mark_prices: Dict[str, dict] = {}     # symbol -> {mark_price, funding_rate, time}
         self.latest_prices: Dict[str, float] = {}   # symbol -> live forming price
         self.klines_buffer: Dict[str, pd.DataFrame] = {} # symbol -> DataFrame of closed bars
+        self.htf_buffers: Dict[str, pd.DataFrame] = {}   # symbol -> DataFrame of closed 1H bars
 
         # Event listeners / callbacks
         self._on_closed_bar_callbacks: List[Callable[[str, pd.DataFrame], Any]] = []
@@ -92,6 +93,77 @@ class MarketStreamManager:
                     logger.info(f"Warmed up {len(df)} historical {self.timeframe} closed bars for {sym}")
             except Exception as e:
                 logger.warning(f"Could not warm up history for {sym}: {e}")
+
+        self.warm_up_htf(count=120)
+
+    def warm_up_htf(self, count: int = 120):
+        """Fetches true 1H closed bars for institutional higher-timeframe regime alignment."""
+        endpoint = "/fapi/v1/klines" if settings.trading_mode == TradingMode.USD_M_FUTURES else "/api/v3/klines"
+        url = f"{self.rest_base_url}{endpoint}"
+
+        for sym in self.symbols:
+            if sym not in {"BTCUSDT", "ETHUSDT", "PAXGUSDT"}:
+                try:
+                    ext_url = "https://query1.finance.yahoo.com/v8/finance/chart/NQ=F?interval=1h&range=1mo"
+                    resp = requests.get(ext_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+                    if resp.status_code == 200:
+                        data = resp.json()["chart"]["result"][0]
+                        ts_list = data["timestamp"]
+                        quote = data["indicators"]["quote"][0]
+                        records = []
+                        for i in range(len(ts_list) - 1):
+                            if quote.get("close", [None])[i] is not None:
+                                records.append({
+                                    'time': pd.to_datetime(ts_list[i], unit='s', utc=True),
+                                    'open': float(quote["open"][i]),
+                                    'high': float(quote["high"][i]),
+                                    'low': float(quote["low"][i]),
+                                    'close': float(quote["close"][i]),
+                                    'volume': float(quote.get("volume", [100])[i] or 100),
+                                })
+                        if records:
+                            self.htf_buffers[sym] = pd.DataFrame(records).set_index('time').tail(count)
+                except Exception as e:
+                    logger.debug(f"Could not warm up 1H external feed for {sym}: {e}")
+                continue
+
+            try:
+                resp = requests.get(url, params={"symbol": sym, "interval": "1h", "limit": count}, timeout=5)
+                if resp.status_code == 200:
+                    raw_bars = resp.json()
+                    records = []
+                    for b in raw_bars[:-1]:
+                        records.append({
+                            'time': pd.to_datetime(b[0], unit='ms', utc=True),
+                            'open': float(b[1]),
+                            'high': float(b[2]),
+                            'low': float(b[3]),
+                            'close': float(b[4]),
+                            'volume': float(b[5]),
+                        })
+                    if records:
+                        self.htf_buffers[sym] = pd.DataFrame(records).set_index('time')
+            except Exception as e:
+                logger.warning(f"Could not warm up 1H history for {sym}: {e}")
+
+    def get_htf_df(self, symbol: str) -> Optional[pd.DataFrame]:
+        """Returns up-to-date closed 1H bars by merging REST 1H warmup with resampled live 5m bars."""
+        htf = self.htf_buffers.get(symbol)
+        ltf = self.klines_buffer.get(symbol)
+        if ltf is not None and isinstance(ltf.index, pd.DatetimeIndex) and len(ltf) >= 12:
+            vol_col = 'volume' if 'volume' in ltf.columns else 'tick_volume'
+            resampled = ltf.resample('1h').agg({
+                'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', vol_col: 'sum'
+            }).dropna()
+            if len(resampled) > 1:
+                # Drop potentially incomplete current hour
+                resampled = resampled.iloc[:-1]
+            if htf is not None and len(htf) > 0:
+                combined = pd.concat([htf, resampled])
+                combined = combined[~combined.index.duplicated(keep='last')].sort_index()
+                return combined.tail(150)
+            return resampled
+        return htf
 
     def _warm_up_external_symbol(self, sym: str, count: int = 150):
         """Warm up non-Binance symbols (e.g. Nasdaq/USTEC) via index futures feed."""

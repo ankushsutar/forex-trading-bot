@@ -180,8 +180,9 @@ class SignalEngine:
         avg_vol = float(vol_sma.iloc[-1]) if not np.isnan(vol_sma.iloc[-1]) else curr_vol
         vol_ratio = curr_vol / avg_vol if avg_vol > 0 else 1.0
 
-        # Multi-Hour Swing Liquidity Extremes (60-bar lookback ~ 5 hours on M5)
-        lookback = min(len(eval_df) - 2, 60)
+        # Multi-Hour Swing Liquidity Extremes (60-bar M5 ~5h for Crypto, 24-bar M15 ~6h for Gold)
+        sweep_bars = 24 if symbol == "PAXGUSDT" else 60
+        lookback = min(len(eval_df) - 2, sweep_bars)
         swing_high = float(eval_df['high'].iloc[-lookback-1:-1].max())
         swing_low = float(eval_df['low'].iloc[-lookback-1:-1].min())
 
@@ -196,18 +197,20 @@ class SignalEngine:
         min_pct_map = {
             "BTCUSDT": 0.0040,
             "ETHUSDT": 0.0040,
-            "PAXGUSDT": 0.0025,
+            "PAXGUSDT": 0.0022,
             "USTEC": 0.0022,
         }
         min_stop_pct = min_pct_map.get(symbol, 0.0040)
         min_stop_dist = max(2.2 * latest_atr, close * min_stop_pct)
+        tp1_mult = 1.8 if symbol == "PAXGUSDT" else 2.5
+        tp2_mult = 3.0 if symbol == "PAXGUSDT" else 4.0
 
         # ---------------------------------------------------------------------
-        # STRATEGY 1: INSTITUTIONAL SWING LIQUIDITY SWEEP (Crypto Mean-Reversion)
+        # STRATEGY 1: INSTITUTIONAL SWING LIQUIDITY SWEEP (Crypto & Gold M15)
         # ---------------------------------------------------------------------
         # Never catch a falling knife: block BUY sweeps during active bearish cascades
         # (EMA9 < EMA21 < EMA50 and negative momentum) and block SELL sweeps during bullish cascades.
-        if symbol in ("BTCUSDT", "ETHUSDT"):
+        if symbol in ("BTCUSDT", "ETHUSDT", "PAXGUSDT"):
             in_bear_cascade = (curr_ema9 < curr_ema21 < curr_ema50) and (latest_mom < 0)
             in_bull_cascade = (curr_ema9 > curr_ema21 > curr_ema50) and (latest_mom > 0)
 
@@ -223,10 +226,10 @@ class SignalEngine:
                 sl = min(low - (0.5 * latest_atr), close - min_stop_dist)
                 risk_dist = abs(close - sl)
                 if risk_dist >= min_stop_dist * 0.95:
-                    tp1 = close + (2.5 * risk_dist)
-                    tp2 = max(swing_high, close + (4.0 * risk_dist))
+                    tp1 = close + (tp1_mult * risk_dist)
+                    tp2 = max(swing_high, close + (tp2_mult * risk_dist))
                     confluences = [
-                        f"Liquidity swept below 60-bar low (${swing_low:,.2f})",
+                        f"Liquidity swept below {lookback}-bar low (${swing_low:,.2f})",
                         f"Institutional absorption wick ({lower_wick_ratio:.1%}) + bullish reclaim",
                         f"RSI exhaustion filter passed ({curr_rsi:.1f} <= 48) | No bear cascade",
                         f"Spread healthy ({spread_bps:.1f} bps <= {cfg.max_spread_bps if cfg else 8.0} bps)"
@@ -239,7 +242,7 @@ class SignalEngine:
                         stop_loss=sl,
                         take_profit_1=tp1,
                         take_profit_2=tp2,
-                        risk_reward_ratio=2.5,
+                        risk_reward_ratio=tp1_mult,
                         confluences=confluences,
                         bar_time=bar_time,
                         metrics={
@@ -264,10 +267,10 @@ class SignalEngine:
                 sl = max(high + (0.5 * latest_atr), close + min_stop_dist)
                 risk_dist = abs(close - sl)
                 if risk_dist >= min_stop_dist * 0.95:
-                    tp1 = close - (2.5 * risk_dist)
-                    tp2 = min(swing_low, close - (4.0 * risk_dist))
+                    tp1 = close - (tp1_mult * risk_dist)
+                    tp2 = min(swing_low, close - (tp2_mult * risk_dist))
                     confluences = [
-                        f"Liquidity swept above 60-bar high (${swing_high:,.2f})",
+                        f"Liquidity swept above {lookback}-bar high (${swing_high:,.2f})",
                         f"Institutional exhaustion wick ({upper_wick_ratio:.1%}) + bearish reclaim",
                         f"RSI exhaustion filter passed ({curr_rsi:.1f} >= 52)",
                         f"Spread healthy ({spread_bps:.1f} bps)"
@@ -280,7 +283,7 @@ class SignalEngine:
                         stop_loss=sl,
                         take_profit_1=tp1,
                         take_profit_2=tp2,
-                        risk_reward_ratio=2.5,
+                        risk_reward_ratio=tp1_mult,
                         confluences=confluences,
                         bar_time=bar_time,
                         metrics={
@@ -317,8 +320,8 @@ class SignalEngine:
                     sl = min(recent_low_3 - (0.5 * latest_atr), close - min_stop_dist)
                     risk_dist = abs(close - sl)
                     if risk_dist >= min_stop_dist * 0.95:
-                        tp1 = close + (2.5 * risk_dist)
-                        tp2 = close + (4.0 * risk_dist)
+                        tp1 = close + (tp1_mult * risk_dist)
+                        tp2 = close + (tp2_mult * risk_dist)
                         confluences = [
                             "EMA 9 > 21 > 50 institutional bullish ribbon aligned",
                             "Pullback into EMA 21 value zone + break above prior bar high",
@@ -333,7 +336,7 @@ class SignalEngine:
                             stop_loss=sl,
                             take_profit_1=tp1,
                             take_profit_2=tp2,
-                            risk_reward_ratio=2.5,
+                            risk_reward_ratio=tp1_mult,
                             confluences=confluences,
                             bar_time=bar_time,
                             metrics={
@@ -357,8 +360,8 @@ class SignalEngine:
                     sl = max(recent_high_3 + (0.5 * latest_atr), close + min_stop_dist)
                     risk_dist = abs(close - sl)
                     if risk_dist >= min_stop_dist * 0.95:
-                        tp1 = close - (2.5 * risk_dist)
-                        tp2 = close - (4.0 * risk_dist)
+                        tp1 = close - (tp1_mult * risk_dist)
+                        tp2 = close - (tp2_mult * risk_dist)
                         confluences = [
                             "EMA 9 < 21 < 50 institutional bearish ribbon aligned",
                             "Pullback into EMA 21 resistance + break below prior bar low",
@@ -373,7 +376,7 @@ class SignalEngine:
                             stop_loss=sl,
                             take_profit_1=tp1,
                             take_profit_2=tp2,
-                            risk_reward_ratio=2.5,
+                            risk_reward_ratio=tp1_mult,
                             confluences=confluences,
                             bar_time=bar_time,
                             metrics={
@@ -381,6 +384,86 @@ class SignalEngine:
                                 "ema50": curr_ema50,
                                 "rsi": round(curr_rsi, 2),
                                 "momentum": latest_mom,
+                                "regime": verdict.regime.value
+                            }
+                        ))
+
+        # ---------------------------------------------------------------------
+        # STRATEGY 3: ASIAN RANGE BREAKOUT (Gold London/NY Opening Range)
+        # ---------------------------------------------------------------------
+        if (
+            symbol == "PAXGUSDT"
+            and isinstance(eval_df.index, pd.DatetimeIndex)
+            and hasattr(bar_time, "hour")
+            and (7 <= bar_time.hour <= 15)
+            and adx_val >= 18.0
+        ):
+            asian_bars = eval_df[
+                (eval_df.index.date == bar_time.date())
+                & (eval_df.index.hour >= 0)
+                & (eval_df.index.hour < 7)
+            ]
+            if len(asian_bars) >= 4:
+                asian_high = float(asian_bars['high'].max())
+                asian_low = float(asian_bars['low'].min())
+                prev_close = float(prev_bar['close'])
+
+                if "BUY" in verdict.allowed_directions and prev_close <= asian_high and close > asian_high and curr_rsi <= 68.0:
+                    sl = min(close - min_stop_dist, asian_high - (0.5 * latest_atr))
+                    risk_dist = abs(close - sl)
+                    if risk_dist >= min_stop_dist * 0.95:
+                        tp1 = close + (tp1_mult * risk_dist)
+                        tp2 = close + (tp2_mult * risk_dist)
+                        return self._emit_signal(SignalEvent(
+                            symbol=symbol,
+                            direction="BUY",
+                            archetype="ASIAN_RANGE_BREAKOUT",
+                            entry_price=close,
+                            stop_loss=sl,
+                            take_profit_1=tp1,
+                            take_profit_2=tp2,
+                            risk_reward_ratio=tp1_mult,
+                            confluences=[
+                                f"Confirmed M15 breakout above Asian High (${asian_high:,.2f})",
+                                f"London/NY momentum active (ADX: {adx_val:.1f} >= 18) | RSI {curr_rsi:.1f}",
+                                f"Macro Regime: {verdict.regime.value}"
+                            ],
+                            bar_time=bar_time,
+                            metrics={
+                                "asian_high": asian_high,
+                                "asian_low": asian_low,
+                                "rsi": round(curr_rsi, 2),
+                                "adx": round(adx_val, 2),
+                                "regime": verdict.regime.value
+                            }
+                        ))
+
+                if "SELL" in verdict.allowed_directions and prev_close >= asian_low and close < asian_low and curr_rsi >= 32.0:
+                    sl = max(close + min_stop_dist, asian_low + (0.5 * latest_atr))
+                    risk_dist = abs(close - sl)
+                    if risk_dist >= min_stop_dist * 0.95:
+                        tp1 = close - (tp1_mult * risk_dist)
+                        tp2 = close - (tp2_mult * risk_dist)
+                        return self._emit_signal(SignalEvent(
+                            symbol=symbol,
+                            direction="SELL",
+                            archetype="ASIAN_RANGE_BREAKOUT",
+                            entry_price=close,
+                            stop_loss=sl,
+                            take_profit_1=tp1,
+                            take_profit_2=tp2,
+                            risk_reward_ratio=tp1_mult,
+                            confluences=[
+                                f"Confirmed M15 breakdown below Asian Low (${asian_low:,.2f})",
+                                f"London/NY momentum active (ADX: {adx_val:.1f} >= 18) | RSI {curr_rsi:.1f}",
+                                f"Macro Regime: {verdict.regime.value}"
+                            ],
+                            bar_time=bar_time,
+                            metrics={
+                                "asian_high": asian_high,
+                                "asian_low": asian_low,
+                                "rsi": round(curr_rsi, 2),
+                                "adx": round(adx_val, 2),
                                 "regime": verdict.regime.value
                             }
                         ))

@@ -144,19 +144,54 @@ class RiskManager:
         reward_dist = abs(signal.take_profit_1 - signal.entry_price)
         actual_rr = reward_dist / risk_dist
 
-        if round(actual_rr, 2) < self.min_rr_ratio:
+        effective_min_rr = min(self.min_rr_ratio, 1.8) if signal.symbol == "PAXGUSDT" else self.min_rr_ratio
+        if round(actual_rr, 2) < effective_min_rr:
             return SizingResult(
                 is_valid=False, symbol=signal.symbol, direction=signal.direction,
                 entry_price=signal.entry_price, stop_loss=signal.stop_loss,
                 take_profit_1=signal.take_profit_1, take_profit_2=signal.take_profit_2,
                 quantity=0.0, dollar_risk=0.0, notional_value=0.0,
                 risk_reward_ratio=actual_rr, reduce_only=False,
-                rejection_reason=f"Risk-to-Reward ratio (1:{actual_rr:.2f}) < minimum required (1:{self.min_rr_ratio:.1f})."
+                rejection_reason=f"Risk-to-Reward ratio (1:{actual_rr:.2f}) < minimum required (1:{effective_min_rr:.1f})."
             )
 
-        # 4. Position Sizing Math
-        # Risk USD = Equity * Risk%
-        intended_risk_usd = min(account_equity * (self.risk_percent / 100.0), self.max_risk_usd)
+        # 4. Position Sizing Math (Edge-Weighted Risk + Correlated Cluster Cap)
+        # Scale risk by verified asset Sharpe/PF edge; cap correlated risk-on exposure
+        asset_edge_weights = {
+            "PAXGUSDT": 1.50,
+            "BTCUSDT": 1.00,
+            "USTEC": 0.75,
+            "ETHUSDT": 0.50,
+        }
+        edge_mult = asset_edge_weights.get(signal.symbol, 1.0)
+
+        risk_on_cluster = {"BTCUSDT", "ETHUSDT", "USTEC"}
+        corr_mult = 1.0
+        if signal.symbol in risk_on_cluster:
+            same_dir_cluster = sum(
+                1
+                for sym, pos in self._open_positions.items()
+                if sym != signal.symbol
+                and sym in risk_on_cluster
+                and str(pos.get("direction", "")).upper() == signal.direction.upper()
+            )
+            if same_dir_cluster >= 2:
+                return SizingResult(
+                    is_valid=False, symbol=signal.symbol, direction=signal.direction,
+                    entry_price=rounded_entry if 'rounded_entry' in locals() else signal.entry_price,
+                    stop_loss=signal.stop_loss, take_profit_1=signal.take_profit_1, take_profit_2=signal.take_profit_2,
+                    quantity=0.0, dollar_risk=0.0, notional_value=0.0,
+                    risk_reward_ratio=actual_rr, reduce_only=False,
+                    rejection_reason=f"Correlated risk-on cluster cap reached ({same_dir_cluster} {signal.direction} positions open)."
+                )
+            if same_dir_cluster == 1:
+                corr_mult = 0.50
+
+        # Risk USD = Equity * Risk% * EdgeWeight * CorrelationMultiplier
+        intended_risk_usd = min(
+            account_equity * (self.risk_percent / 100.0) * edge_mult * corr_mult,
+            self.max_risk_usd * edge_mult,
+        )
 
         # Crypto base quantity formula: Qty = Risk_USD / |Entry - StopLoss|
         raw_quantity = intended_risk_usd / risk_dist
