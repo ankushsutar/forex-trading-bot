@@ -20,7 +20,9 @@ from ui.server import create_app
 class TestDashboardUI(AioHTTPTestCase):
 
     async def get_application(self):
+        from core.risk_manager import RiskManager
         self.ctrl = BotController()
+        self.ctrl.risk_manager = RiskManager(metadata=self.ctrl.metadata)
         return create_app(self.ctrl)
 
     async def test_index_serves_html(self):
