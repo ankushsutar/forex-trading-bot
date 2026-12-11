@@ -109,6 +109,26 @@ class ZuperiorBridgeClient:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
+    def get_quote(self, symbol: str, timeout: int = 12) -> Dict[str, Any]:
+        broker = SYMBOL_BROKER_MAP.get(symbol, {})
+        mt5_symbols: List[str] = broker.get("mt5_symbols", [symbol])
+        try:
+            resp = requests.post(
+                f"{self.bridge_url}/quote",
+                json={"symbol": symbol, "mt5_symbols": mt5_symbols, "terminal_url": self.terminal_url},
+                timeout=timeout,
+            )
+            return resp.json()
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def get_positions(self, timeout: int = 8) -> Dict[str, Any]:
+        try:
+            resp = requests.get(f"{self.bridge_url}/positions", timeout=timeout)
+            return resp.json()
+        except Exception as e:
+            return {"ok": False, "error": str(e), "positions": []}
+
     def place_order(self, signal: Any, sizing: Any) -> Dict[str, Any]:
         broker = SYMBOL_BROKER_MAP.get(sizing.symbol, {})
         mt5_symbols: List[str] = broker.get("mt5_symbols", [sizing.symbol])
@@ -121,32 +141,65 @@ class ZuperiorBridgeClient:
             stop_loss=sizing.stop_loss,
         )
 
-        payload = {
-            "symbol": sizing.symbol,
-            "primary_mt5": primary_mt5,
-            "mt5_symbols": mt5_symbols,
-            "direction": sizing.direction,
-            "volume": lot_size,
-            "stop_loss": round(float(sizing.stop_loss), 2),
-            "take_profit": round(float(sizing.take_profit_1), 2),
-            "sl_distance": round(abs(float(sizing.entry_price) - float(sizing.stop_loss)), 2),
-            "tp_distance": round(abs(float(sizing.take_profit_1) - float(sizing.entry_price)), 2),
-            "dry_run": self.dry_run,
-            "terminal_url": self.terminal_url,
-        }
+        # Cross-broker basis guard (validates Zuperior quote isn't stale/corrupt before execution)
+        basis_bps = 0.0
+        if not self.dry_run:
+            quote = self.get_quote(sizing.symbol)
+            z_mid = quote.get("mid") if isinstance(quote, dict) else None
+            if z_mid and float(sizing.entry_price) > 0:
+                basis_pct = abs(float(z_mid) - float(sizing.entry_price)) / float(sizing.entry_price)
+                basis_bps = round(basis_pct * 10000.0, 2)
+                if basis_pct > 0.025:
+                    msg = f"Basis divergence guard triggered for {sizing.symbol}: Zuperior={z_mid} vs Signal={sizing.entry_price} ({basis_bps} bps > 250 bps)"
+                    logger.warning(f"[ZuperiorBridge] {msg}")
+                    return {"ok": False, "error": msg, "basis_bps": basis_bps}
 
-        try:
-            resp = requests.post(
-                f"{self.bridge_url}/order",
-                json=payload,
-                timeout=20,
-            )
-            data = resp.json()
-            if data.get("ok"):
-                logger.info(f"[ZuperiorBridge] {data.get('message')}")
-            else:
-                logger.warning(f"[ZuperiorBridge] Order skipped/failed: {data.get('error')}")
-            return data
-        except Exception as e:
-            logger.error(f"[ZuperiorBridge] Bridge request failed: {e}")
-            return {"ok": False, "error": str(e)}
+        sl_dist = round(abs(float(sizing.entry_price) - float(sizing.stop_loss)), 2)
+        tp1_dist = round(abs(float(sizing.take_profit_1) - float(sizing.entry_price)), 2)
+        tp2_dist = round(abs(float(sizing.take_profit_2) - float(sizing.entry_price)), 2)
+
+        # Split-ticket execution parity: 75% TP1 + 25% TP2 runner when lot_size >= 0.04
+        tickets = []
+        if not self.dry_run and lot_size >= 0.04 and tp2_dist > tp1_dist:
+            tp1_lots = round(max(0.01, int((lot_size * 0.75) * 100) / 100.0), 2)
+            tp2_lots = round(lot_size - tp1_lots, 2)
+            tickets.append((tp1_lots, sizing.take_profit_1, tp1_dist, "TP1_75"))
+            if tp2_lots >= 0.01:
+                tickets.append((tp2_lots, sizing.take_profit_2, tp2_dist, "TP2_25_RUNNER"))
+        else:
+            tickets.append((lot_size, sizing.take_profit_1, tp1_dist, "TP1_FULL"))
+
+        last_data: Dict[str, Any] = {"ok": False, "error": "No tickets dispatched"}
+        for vol, tp_price, tp_dist, tag in tickets:
+            payload = {
+                "symbol": sizing.symbol,
+                "primary_mt5": primary_mt5,
+                "mt5_symbols": mt5_symbols,
+                "direction": sizing.direction,
+                "volume": vol,
+                "stop_loss": round(float(sizing.stop_loss), 2),
+                "take_profit": round(float(tp_price), 2),
+                "sl_distance": sl_dist,
+                "tp_distance": tp_dist,
+                "dry_run": self.dry_run,
+                "terminal_url": self.terminal_url,
+                "ticket_role": tag,
+            }
+            try:
+                resp = requests.post(
+                    f"{self.bridge_url}/order",
+                    json=payload,
+                    timeout=20,
+                )
+                data = resp.json()
+                data["basis_bps"] = basis_bps
+                last_data = data
+                if data.get("ok"):
+                    logger.info(f"[ZuperiorBridge][{tag}] {data.get('message')}")
+                else:
+                    logger.warning(f"[ZuperiorBridge][{tag}] Order skipped/failed: {data.get('error')}")
+                    break
+            except Exception as e:
+                logger.error(f"[ZuperiorBridge][{tag}] Bridge request failed: {e}")
+                return {"ok": False, "error": str(e)}
+        return last_data

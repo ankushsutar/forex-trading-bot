@@ -143,6 +143,35 @@ async function fillZuperiorOrderFields(p, volume, stop_loss, take_profit) {
   return { volFilled, slFilled, tpFilled };
 }
 
+async function dismissIdleModal(p) {
+  try {
+    const dismissed = await p.evaluate(() => {
+      const bodyTxt = (document.body?.innerText || "").toLowerCase();
+      if (!bodyTxt.includes("are you still there") && !bodyTxt.includes("restore the session")) {
+        return false;
+      }
+      const btns = Array.from(document.querySelectorAll("button"));
+      for (const b of btns) {
+        if ((b.innerText || "").trim().toLowerCase() === "refresh") {
+          b.click();
+          return "clicked";
+        }
+      }
+      return "reload";
+    });
+    if (dismissed === "clicked") {
+      await new Promise((r) => setTimeout(r, 3500));
+      return true;
+    }
+    if (dismissed === "reload") {
+      await p.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
+      await new Promise((r) => setTimeout(r, 3500));
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
 async function getZuperiorLivePrice(p, direction) {
   const word = direction === "BUY" ? "buy" : "sell";
   return await p.evaluate((w) => {
@@ -164,6 +193,21 @@ async function getZuperiorLivePrice(p, direction) {
 }
 
 async function selectSymbol(p, symbolCandidates) {
+  // Fast-path: check if the right-hand order panel already has the target symbol active
+  const alreadyActive = await p.evaluate((cands) => {
+    const minX = window.innerWidth * 0.65;
+    const nodes = Array.from(document.querySelectorAll("span, div, h1, h2, h3, p"));
+    const candsLower = cands.map((c) => c.toLowerCase());
+    for (const el of nodes) {
+      const r = el.getBoundingClientRect();
+      if (r.left < minX || r.top > 180) continue;
+      const t = (el.innerText || "").trim().toLowerCase();
+      if (candsLower.includes(t)) return el.innerText.trim();
+    }
+    return null;
+  }, symbolCandidates);
+  if (alreadyActive) return alreadyActive;
+
   const searchSelectors = [
     'input[placeholder*="Search" i]',
     'input[type="search"]',
@@ -176,6 +220,7 @@ async function selectSymbol(p, symbolCandidates) {
     for (const sel of searchSelectors) {
       const inp = await p.$(sel);
       if (inp) {
+        await setReactInputValue(p, inp, "");
         await inp.click({ clickCount: 3 });
         await p.keyboard.press("Backspace");
         await inp.type(query, { delay: 25 });
@@ -291,6 +336,7 @@ async function placeOrder(order) {
   } = order;
 
   const p = await ensureBrowser(terminal_url);
+  await dismissIdleModal(p);
   const currentUrl = p.url();
 
   if (!isTerminalReady(currentUrl)) {
@@ -309,19 +355,21 @@ async function placeOrder(order) {
   const selectedSym = await selectSymbol(p, mt5_symbols);
   await ensureMarketTab(p);
 
-  // Compute exact SL/TP relative to Zuperior's live Buy/Sell quote when distances are provided
+  // Anchor SL/TP to the closing quote (Bid for BUY, Ask for SELL) so CFD spread never shrinks SL or inflates TP
   let finalSL = stop_loss;
   let finalTP = take_profit;
-  const liveQuote = await getZuperiorLivePrice(p, direction);
-  if (liveQuote && sl_distance && tp_distance) {
+  const bidQuote = await getZuperiorLivePrice(p, "SELL");
+  const askQuote = await getZuperiorLivePrice(p, "BUY");
+  const closeRef = direction === "BUY" ? (bidQuote || askQuote) : (askQuote || bidQuote);
+  if (closeRef && sl_distance && tp_distance) {
     finalSL =
       direction === "BUY"
-        ? Number((liveQuote - sl_distance).toFixed(2))
-        : Number((liveQuote + sl_distance).toFixed(2));
+        ? Number((closeRef - sl_distance).toFixed(2))
+        : Number((closeRef + sl_distance).toFixed(2));
     finalTP =
       direction === "BUY"
-        ? Number((liveQuote + tp_distance).toFixed(2))
-        : Number((liveQuote - tp_distance).toFixed(2));
+        ? Number((closeRef + tp_distance).toFixed(2))
+        : Number((closeRef - tp_distance).toFixed(2));
   }
 
   // 2. Fill Volume, Take Profit, and Stop Loss using Zuperior React inputs
@@ -378,6 +426,9 @@ async function placeOrder(order) {
     open_positions_before: positionsBefore,
     open_positions_after: positionsAfter,
     verified_position_opened: positionsAfter > positionsBefore,
+    fill_price: closeRef || null,
+    bid: bidQuote || null,
+    ask: askQuote || null,
     terminal_feedback: feedback,
     screenshot: afterShotPath,
     message: `Order submitted on Zuperior: ${selectedSym || symbol} ${direction} ${volume} lots (Positions: ${positionsBefore} -> ${positionsAfter}).`,
@@ -439,6 +490,37 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && req.url === "/quote") {
+      const body = await readJsonBody(req);
+      const p = await ensureBrowser(body.terminal_url || DEFAULT_URL);
+      await dismissIdleModal(p);
+      if (!isTerminalReady(p.url())) {
+        res.writeHead(401);
+        res.end(JSON.stringify({ ok: false, error: "Not logged in to Zuperior" }));
+        return;
+      }
+      const mt5Symbols = body.mt5_symbols || [body.symbol];
+      const selectedSym = await selectSymbol(p, mt5Symbols);
+      const bid = await getZuperiorLivePrice(p, "SELL");
+      const ask = await getZuperiorLivePrice(p, "BUY");
+      const mid = bid && ask ? Number(((bid + ask) / 2).toFixed(2)) : bid || ask || null;
+      const spread = bid && ask ? Number((ask - bid).toFixed(2)) : null;
+      res.writeHead(200);
+      res.end(JSON.stringify({ ok: !!(bid || ask), selected_symbol: selectedSym, bid, ask, mid, spread }));
+      return;
+    }
+
+    if (req.method === "GET" && req.url === "/positions") {
+      const p = await ensureBrowser();
+      const positions = await p.evaluate(() => {
+        const rows = Array.from(document.querySelectorAll('[data-testid*="position" i], [class*="position" i] tr, table tbody tr'));
+        return rows.map((r) => (r.innerText || "").trim()).filter(Boolean);
+      });
+      res.writeHead(200);
+      res.end(JSON.stringify({ ok: true, count: positions.length, positions }));
+      return;
+    }
+
     if (req.method === "POST" && req.url === "/screenshot") {
       const p = await ensureBrowser();
       const shotPath = path.join(SCREENSHOT_DIR, "latest.png");
@@ -460,3 +542,13 @@ const HOST = process.env.ZUPERIOR_BRIDGE_HOST || "0.0.0.0";
 server.listen(PORT, HOST, () => {
   console.log(`Zuperior Puppeteer Bridge listening on http://${HOST}:${PORT}`);
 });
+
+// Prevent Zuperior's 2-hour idle timeout modal by nudging mouse & dismissing modal every 15 minutes
+setInterval(async () => {
+  try {
+    if (browser && browser.connected && page && !page.isClosed()) {
+      await dismissIdleModal(page);
+      await page.mouse.move(400 + Math.floor(Math.random() * 20), 300 + Math.floor(Math.random() * 20));
+    }
+  } catch (_) {}
+}, 15 * 60 * 1000);

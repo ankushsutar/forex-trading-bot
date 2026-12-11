@@ -367,3 +367,67 @@ class TestTelegramNotifier:
             assert success
             assert "TestTradingBot" in msg
 
+
+# ==============================================================================
+# 6. INSTITUTIONAL PARITY, BASIS GUARD & SQLITE STATE PERSISTENCE TESTS
+# ==============================================================================
+class TestInstitutionalUpgrades:
+    def test_sqlite_state_persistence_and_outcome_reconciliation(self, tmp_path):
+        db_file = str(tmp_path / "risk_test.db")
+        rm1 = RiskManager(db_path=db_file)
+        rm1.set_account_equity(10000.0)
+        rm1.register_position_opened("BTCUSDT", {"direction": "BUY", "entry_price": 50000.0})
+        rm1.set_account_equity(9650.0)  # Trips 3% daily drawdown circuit breaker
+        rm1.record_trade_outcome(
+            client_order_id="SIG_BTCUSDT_1_BUY",
+            symbol="BTCUSDT",
+            direction="BUY",
+            entry_price=50000.0,
+            stop_loss=49500.0,
+            take_profit_1=51250.0,
+            take_profit_2=52000.0,
+            outcome="OPEN",
+            zuperior_fill_price=50010.0,
+            slippage_bps=2.0,
+        )
+
+        # Simulate container restart
+        rm2 = RiskManager(db_path=db_file)
+        assert rm2.is_trading_halted
+        assert "BTCUSDT" in rm2._open_positions
+
+    def test_zuperior_basis_divergence_guard(self):
+        from execution.zuperior_bridge_client import ZuperiorBridgeClient
+        client = ZuperiorBridgeClient(dry_run=False)
+        sig = MagicMock(symbol="PAXGUSDT", direction="BUY", bar_time=datetime.now(timezone.utc))
+        sizing = MagicMock(
+            symbol="PAXGUSDT", direction="BUY", entry_price=3750.0,
+            stop_loss=3735.0, take_profit_1=3777.0, take_profit_2=3795.0, dollar_risk=150.0
+        )
+        # > 2.5% divergence (3750 vs 3900 = 4.0%) must be blocked
+        with patch.object(client, "get_quote", return_value={"ok": True, "mid": 3900.0}):
+            res = client.place_order(sig, sizing)
+            assert not res["ok"]
+            assert "Basis divergence guard" in res["error"]
+
+    def test_zuperior_split_ticket_parity(self):
+        from execution.zuperior_bridge_client import ZuperiorBridgeClient
+        client = ZuperiorBridgeClient(dry_run=False)
+        sig = MagicMock(symbol="PAXGUSDT", direction="BUY", bar_time=datetime.now(timezone.utc))
+        sizing = MagicMock(
+            symbol="PAXGUSDT", direction="BUY", entry_price=3750.0,
+            stop_loss=3731.25, take_profit_1=3783.75, take_profit_2=3806.25, dollar_risk=150.0
+        )
+        # risk_dist = 18.75, contract_size = 100 -> 150 / (18.75 * 100) = 0.08 lots -> 0.06 TP1 + 0.02 TP2
+        mock_post = MagicMock()
+        mock_post.json.return_value = {"ok": True, "message": "ok", "fill_price": 3755.0}
+        with patch.object(client, "get_quote", return_value={"ok": True, "mid": 3755.0}), \
+             patch("requests.post", return_value=mock_post) as post_spy:
+            res = client.place_order(sig, sizing)
+            assert res["ok"]
+            assert post_spy.call_count == 2
+            vols = [call.kwargs["json"]["volume"] for call in post_spy.call_args_list]
+            roles = [call.kwargs["json"]["ticket_role"] for call in post_spy.call_args_list]
+            assert vols == [0.06, 0.02]
+            assert roles == ["TP1_75", "TP2_25_RUNNER"]
+

@@ -49,7 +49,7 @@ class BinanceQuantitativeEngine:
         self.metadata = ExchangeMetadata()
         self.regime_filter = RegimeFilter()
         self.signal_engine = SignalEngine(regime_filter=self.regime_filter)
-        self.risk_manager = RiskManager(metadata=self.metadata)
+        self.risk_manager = RiskManager(metadata=self.metadata, db_path=settings.db_path)
         self.router = BinanceOrderRouter()
         self.notifier = TradeNotifier()
         self.stream_manager = MarketStreamManager(symbols=list(SYMBOL_REGISTRY.keys()))

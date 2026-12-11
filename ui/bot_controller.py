@@ -71,14 +71,14 @@ class BotController:
         self.metadata = ExchangeMetadata()
         self.regime_filter = RegimeFilter()
         self.signal_engine = SignalEngine(regime_filter=self.regime_filter)
-        self.risk_manager = RiskManager(metadata=self.metadata)
+        self.risk_manager = RiskManager(metadata=self.metadata, db_path=settings.db_path)
         self.router = BinanceOrderRouter()
         self.notifier = TradeNotifier()
         self.enable_zuperior_bridge: bool = False
         self.zuperior_bridge = ZuperiorBridgeClient(dry_run=True)
 
         self.account_equity: float = 10000.0
-        self.active_symbols: List[str] = list(SYMBOL_REGISTRY.keys())
+        self.active_symbols: List[str] = ["BTCUSDT", "PAXGUSDT", "USTEC"]
         self.stream_manager = MarketStreamManager(symbols=self.active_symbols)
 
         self._bot_task: Optional[asyncio.Task] = None
@@ -420,10 +420,36 @@ class BotController:
                         f"[{symbol}] 🚀 SIGNAL FIRED: {signal.direction} @ {sizing.entry_price} "
                         f"| SL: {sizing.stop_loss} | TP1: {sizing.take_profit_1} | Qty: {sizing.quantity}"
                     )
-                    self.router.execute_bracket(sizing, int(signal.bar_time.timestamp()))
+                    res_exec = self.router.execute_bracket(sizing, int(signal.bar_time.timestamp()))
                     self.notifier.notify_binance(signal, sizing, self.account_equity)
+                    z_fill = None
+                    slip_bps = 0.0
                     if self.enable_zuperior_bridge:
-                        self.zuperior_bridge.place_order(signal, sizing)
+                        z_res = self.zuperior_bridge.place_order(signal, sizing)
+                        z_fill = z_res.get("fill_price") if isinstance(z_res, dict) else None
+                        if z_fill and sizing.entry_price > 0:
+                            slip_bps = ((float(z_fill) - sizing.entry_price) / sizing.entry_price) * 10000.0
+                    c_id = f"SIG_{symbol}_{int(signal.bar_time.timestamp())}_{signal.direction}"
+                    self.risk_manager.register_position_opened(symbol, {
+                        "direction": signal.direction,
+                        "entry_price": sizing.entry_price,
+                        "stop_loss": sizing.stop_loss,
+                        "take_profit_1": sizing.take_profit_1,
+                        "take_profit_2": sizing.take_profit_2,
+                        "opened_at": datetime.now(timezone.utc).isoformat(),
+                    })
+                    self.risk_manager.record_trade_outcome(
+                        client_order_id=c_id,
+                        symbol=symbol,
+                        direction=signal.direction,
+                        entry_price=sizing.entry_price,
+                        stop_loss=sizing.stop_loss,
+                        take_profit_1=sizing.take_profit_1,
+                        take_profit_2=sizing.take_profit_2,
+                        outcome="OPEN",
+                        zuperior_fill_price=z_fill,
+                        slippage_bps=slip_bps,
+                    )
 
                 sig_payload = {
                     "timestamp": datetime.now(timezone.utc).isoformat(),

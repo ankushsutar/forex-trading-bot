@@ -111,9 +111,12 @@ class RegimeFilter:
         # 3. Micro Indicators (LTF)
         adx_df = calculate_adx(df_ltf, period=14)
         latest_adx = float(adx_df['adx'].iloc[-1])
+        prev_adx = float(adx_df['adx'].iloc[-4]) if len(adx_df) >= 4 else latest_adx
+        adx_slope = latest_adx - prev_adx
         plus_di = float(adx_df['plus_di'].iloc[-1])
         minus_di = float(adx_df['minus_di'].iloc[-1])
         metrics["adx"] = round(latest_adx, 2)
+        metrics["adx_slope"] = round(adx_slope, 2)
         metrics["plus_di"] = round(plus_di, 2)
         metrics["minus_di"] = round(minus_di, 2)
 
@@ -163,15 +166,18 @@ class RegimeFilter:
             metrics["htf_bias"] = "BULL" if htf_bull else ("BEAR" if htf_bear else "NEUTRAL")
 
         # 5. Regime Synthesis
-        # State A: Directional Trend (ADX >= 20.0 + 1H Structure Alignment)
-        if latest_adx >= 20.0:
+        # State A: Directional Trend (ADX >= 20.0 OR volatility-normalized ADX expansion >= 17.5)
+        trend_active = (latest_adx >= 20.0) or (
+            latest_adx >= 17.5 and adx_slope >= 1.5 and atr_percentile >= 35.0
+        )
+        if trend_active:
             if curr_ema50 >= curr_ema200 and htf_bull:
                 dirs = ["BUY"] if longs_permitted else []
                 return RegimeVerdict(
                     regime=MarketRegime.TRENDING_BULL,
                     is_tradeable=len(dirs) > 0,
                     allowed_directions=dirs,
-                    reason=f"Bullish trend confirmed: ADX {latest_adx:.1f} >= 20, EMA50 >= EMA200 & 1H Bullish.",
+                    reason=f"Bullish trend confirmed: ADX {latest_adx:.1f} (slope {adx_slope:+.1f}), EMA50 >= EMA200 & 1H Bullish.",
                     metrics=metrics
                 )
             elif curr_ema50 < curr_ema200 and htf_bear:
@@ -180,7 +186,7 @@ class RegimeFilter:
                     regime=MarketRegime.TRENDING_BEAR,
                     is_tradeable=len(dirs) > 0,
                     allowed_directions=dirs,
-                    reason=f"Bearish trend confirmed: ADX {latest_adx:.1f} >= 20, EMA50 < EMA200 & 1H Bearish.",
+                    reason=f"Bearish trend confirmed: ADX {latest_adx:.1f} (slope {adx_slope:+.1f}), EMA50 < EMA200 & 1H Bearish.",
                     metrics=metrics
                 )
 

@@ -41,6 +41,7 @@ class BacktestTrade:
     funding_paid: float
     r_multiple: float
     exit_reason: str
+    archetype: str = "UNKNOWN"
 
 
 @dataclass
@@ -63,6 +64,9 @@ class BacktestPerformanceReport:
     expectancy_usd: float
     expectancy_r: float
     sharpe_ratio: float
+    mc_p95_dd_pct: float = 0.0
+    archetype_breakdown: Dict[str, Any] = field(default_factory=dict)
+    trades: List[BacktestTrade] = field(default_factory=list)
 
 
 class EventDrivenBacktester:
@@ -161,6 +165,7 @@ class EventDrivenBacktester:
 
                         active_trade = {
                             "symbol": symbol,
+                            "archetype": signal.archetype,
                             "direction": sizing.direction,
                             "entry_time": bar_time,
                             "entry_price": exec_entry,
@@ -306,7 +311,8 @@ class EventDrivenBacktester:
             fees_paid=round(fees, 2),
             funding_paid=round(funding, 2),
             r_multiple=round(r_multiple, 2),
-            exit_reason=pos["exit_reason"]
+            exit_reason=pos["exit_reason"],
+            archetype=pos.get("archetype", "UNKNOWN")
         )
 
     def _generate_report(
@@ -373,6 +379,32 @@ class EventDrivenBacktester:
         daily_returns = pd.Series(net_pnls) / initial_equity
         sharpe = (daily_returns.mean() / daily_returns.std() * np.sqrt(252)) if daily_returns.std() > 0 else 0.0
 
+        # Per-archetype breakdown
+        arch_breakdown: Dict[str, Any] = {}
+        for t in trades:
+            bucket = arch_breakdown.setdefault(t.archetype, {"trades": 0, "wins": 0, "losses": 0, "net_pnl": 0.0})
+            bucket["trades"] += 1
+            if t.net_pnl > 0:
+                bucket["wins"] += 1
+            else:
+                bucket["losses"] += 1
+            bucket["net_pnl"] = round(bucket["net_pnl"] + t.net_pnl, 2)
+
+        # Monte Carlo 95th percentile max drawdown across 500 trade-order permutations
+        mc_p95_dd = max_dd_pct
+        if len(net_pnls) >= 4:
+            rng = np.random.default_rng(42)
+            pnl_arr = np.array(net_pnls, dtype=float)
+            mc_dds = []
+            for _ in range(500):
+                perm = rng.permutation(pnl_arr)
+                eq_path = initial_equity + np.cumsum(perm)
+                eq_path = np.insert(eq_path, 0, initial_equity)
+                peaks = np.maximum.accumulate(eq_path)
+                dds = np.where(peaks > 0, (peaks - eq_path) / peaks * 100.0, 0.0)
+                mc_dds.append(float(np.max(dds)))
+            mc_p95_dd = float(np.percentile(mc_dds, 95))
+
         return BacktestPerformanceReport(
             symbol=symbol,
             timeframe="5m",
@@ -391,5 +423,37 @@ class EventDrivenBacktester:
             max_drawdown_pct=round(max_dd_pct, 2),
             expectancy_usd=round(expectancy_usd, 2),
             expectancy_r=round(expectancy_r, 2),
-            sharpe_ratio=round(sharpe, 2)
+            sharpe_ratio=round(sharpe, 2),
+            mc_p95_dd_pct=round(mc_p95_dd, 2),
+            archetype_breakdown=arch_breakdown,
+            trades=trades,
         )
+
+    def run_walk_forward_suite(
+        self,
+        symbol: str,
+        df_ltf: pd.DataFrame,
+        windows_days: Optional[List[int]] = None,
+        initial_equity: float = 10000.0,
+        spread_bps: float = 1.0,
+    ) -> Dict[str, Any]:
+        """Runs rolling multi-window validation (14d, 30d, 60d) with Monte Carlo DD & archetype stats."""
+        windows = windows_days or [14, 30, 60]
+        results: Dict[str, Any] = {}
+        for d in windows:
+            bars_needed = d * 288
+            sub = df_ltf.iloc[-bars_needed:] if len(df_ltf) > bars_needed else df_ltf
+            rep = self.run(symbol=symbol, df_ltf=sub, initial_equity=initial_equity, spread_bps=spread_bps)
+            results[f"{d}d"] = {
+                "trades": rep.total_trades,
+                "wins": rep.winning_trades,
+                "losses": rep.losing_trades,
+                "win_rate": rep.win_rate,
+                "profit_factor": rep.profit_factor,
+                "net_pnl": rep.net_pnl,
+                "max_dd_pct": rep.max_drawdown_pct,
+                "mc_p95_dd_pct": rep.mc_p95_dd_pct,
+                "sharpe": rep.sharpe_ratio,
+                "archetypes": rep.archetype_breakdown,
+            }
+        return results

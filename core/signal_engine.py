@@ -206,11 +206,11 @@ class SignalEngine:
         tp2_mult = 3.0 if symbol == "PAXGUSDT" else 4.0
 
         # ---------------------------------------------------------------------
-        # STRATEGY 1: INSTITUTIONAL SWING LIQUIDITY SWEEP (Crypto & Gold M15)
+        # STRATEGY 1: INSTITUTIONAL SWING LIQUIDITY SWEEP (Gold M15 only)
         # ---------------------------------------------------------------------
         # Never catch a falling knife: block BUY sweeps during active bearish cascades
         # (EMA9 < EMA21 < EMA50 and negative momentum) and block SELL sweeps during bullish cascades.
-        if symbol in ("BTCUSDT", "ETHUSDT", "PAXGUSDT"):
+        if symbol == "PAXGUSDT":
             in_bear_cascade = (curr_ema9 < curr_ema21 < curr_ema50) and (latest_mom < 0)
             in_bull_cascade = (curr_ema9 > curr_ema21 > curr_ema50) and (latest_mom > 0)
 

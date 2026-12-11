@@ -10,8 +10,11 @@ Enforces:
 - Maximum concurrent open positions guardrail.
 """
 
+import json
 import math
 import logging
+import os
+import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone, date
 from typing import Dict, Optional, Tuple, Any
@@ -46,8 +49,9 @@ class RiskManager:
     Manages portfolio risk, position sizing, order brackets, and circuit breakers.
     """
 
-    def __init__(self, metadata: Optional[ExchangeMetadata] = None):
+    def __init__(self, metadata: Optional[ExchangeMetadata] = None, db_path: Optional[str] = None):
         self.metadata = metadata or ExchangeMetadata()
+        self.db_path = db_path
         self.risk_percent = settings.risk_percent
         self.max_risk_usd = settings.max_risk_usd
         self.min_rr_ratio = settings.min_rr_ratio
@@ -60,6 +64,142 @@ class RiskManager:
         self._daily_peak_equity: float = 10000.0
         self._circuit_breaker_tripped: bool = False
         self._open_positions: Dict[str, dict] = {}
+        if self.db_path:
+            self._init_db()
+            self._load_state()
+
+    def _init_db(self):
+        try:
+            os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS risk_state (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        current_date TEXT NOT NULL,
+                        daily_start_equity REAL NOT NULL,
+                        daily_peak_equity REAL NOT NULL,
+                        circuit_breaker_tripped INTEGER NOT NULL,
+                        open_positions_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                """)
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS trade_outcomes (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        client_order_id TEXT UNIQUE,
+                        symbol TEXT NOT NULL,
+                        direction TEXT NOT NULL,
+                        entry_price REAL NOT NULL,
+                        stop_loss REAL NOT NULL,
+                        take_profit_1 REAL NOT NULL,
+                        take_profit_2 REAL NOT NULL,
+                        exit_price REAL,
+                        outcome TEXT NOT NULL DEFAULT 'OPEN',
+                        r_multiple REAL DEFAULT 0.0,
+                        zuperior_fill_price REAL,
+                        slippage_bps REAL DEFAULT 0.0,
+                        opened_at TEXT NOT NULL,
+                        closed_at TEXT
+                    )
+                """)
+                conn.commit()
+        except Exception as e:
+            logger.warning(f"Could not initialize RiskManager SQLite state: {e}")
+
+    def _load_state(self):
+        if not self.db_path:
+            return
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                row = conn.execute(
+                    "SELECT current_date, daily_start_equity, daily_peak_equity, circuit_breaker_tripped, open_positions_json FROM risk_state WHERE id = 1"
+                ).fetchone()
+            if row:
+                saved_date = date.fromisoformat(row[0])
+                if saved_date == datetime.now(timezone.utc).date():
+                    self._current_date = saved_date
+                    self._daily_start_equity = float(row[1])
+                    self._daily_peak_equity = float(row[2])
+                    self._circuit_breaker_tripped = bool(row[3])
+                self._open_positions = json.loads(row[4]) if row[4] else {}
+        except Exception as e:
+            logger.warning(f"Could not load RiskManager SQLite state: {e}")
+
+    def _persist_state(self):
+        if not self.db_path:
+            return
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO risk_state (id, current_date, daily_start_equity, daily_peak_equity, circuit_breaker_tripped, open_positions_json, updated_at)
+                    VALUES (1, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        current_date=excluded.current_date,
+                        daily_start_equity=excluded.daily_start_equity,
+                        daily_peak_equity=excluded.daily_peak_equity,
+                        circuit_breaker_tripped=excluded.circuit_breaker_tripped,
+                        open_positions_json=excluded.open_positions_json,
+                        updated_at=excluded.updated_at
+                    """,
+                    (
+                        self._current_date.isoformat(),
+                        self._daily_start_equity,
+                        self._daily_peak_equity,
+                        1 if self._circuit_breaker_tripped else 0,
+                        json.dumps(self._open_positions, default=str),
+                        datetime.now(timezone.utc).isoformat(),
+                    ),
+                )
+                conn.commit()
+        except Exception as e:
+            logger.warning(f"Could not persist RiskManager SQLite state: {e}")
+
+    def record_trade_outcome(
+        self,
+        client_order_id: str,
+        symbol: str,
+        direction: str,
+        entry_price: float,
+        stop_loss: float,
+        take_profit_1: float,
+        take_profit_2: float,
+        exit_price: Optional[float] = None,
+        outcome: str = "OPEN",
+        r_multiple: float = 0.0,
+        zuperior_fill_price: Optional[float] = None,
+        slippage_bps: float = 0.0,
+    ):
+        if not self.db_path:
+            return
+        try:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            closed_iso = now_iso if outcome != "OPEN" else None
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO trade_outcomes (
+                        client_order_id, symbol, direction, entry_price, stop_loss,
+                        take_profit_1, take_profit_2, exit_price, outcome, r_multiple,
+                        zuperior_fill_price, slippage_bps, opened_at, closed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(client_order_id) DO UPDATE SET
+                        exit_price=COALESCE(excluded.exit_price, trade_outcomes.exit_price),
+                        outcome=excluded.outcome,
+                        r_multiple=excluded.r_multiple,
+                        zuperior_fill_price=COALESCE(excluded.zuperior_fill_price, trade_outcomes.zuperior_fill_price),
+                        slippage_bps=excluded.slippage_bps,
+                        closed_at=COALESCE(excluded.closed_at, trade_outcomes.closed_at)
+                    """,
+                    (
+                        client_order_id, symbol, direction, entry_price, stop_loss,
+                        take_profit_1, take_profit_2, exit_price, outcome, round(r_multiple, 2),
+                        zuperior_fill_price, round(slippage_bps, 2), now_iso, closed_iso,
+                    ),
+                )
+                conn.commit()
+        except Exception as e:
+            logger.warning(f"Could not record trade outcome: {e}")
 
     def set_account_equity(self, equity: float, current_date: Optional[date] = None):
         """Updates internal equity tracking and monitors intraday drawdown."""
@@ -85,6 +225,7 @@ class RiskManager:
                     f"max limit {self.max_daily_dd:.2f}%. Halting new entries until 00:00 UTC."
                 )
                 self._circuit_breaker_tripped = True
+        self._persist_state()
 
     @property
     def is_trading_halted(self) -> bool:
@@ -243,7 +384,9 @@ class RiskManager:
 
     def register_position_opened(self, symbol: str, position_data: dict):
         self._open_positions[symbol] = position_data
+        self._persist_state()
 
     def register_position_closed(self, symbol: str):
         if symbol in self._open_positions:
             del self._open_positions[symbol]
+            self._persist_state()
